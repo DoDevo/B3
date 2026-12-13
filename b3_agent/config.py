@@ -18,7 +18,6 @@ DEFAULT_SYSTEM_PROMPT = (
     "Keep answers clear, practical, and concise. "
     "Use tools when they help you complete the user's task."
 )
-
 SETUP_TEXT = """B3 needs an API key to work. There is no demo mode.
 
 Default (free): get an OpenRouter key at https://openrouter.ai/keys
@@ -32,7 +31,6 @@ or copy .env.example to .env and edit it:
 
 
 def load_dotenv(path=".env"):
-    """Load simple KEY=value lines from a .env file into os.environ."""
     found = {}
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
@@ -72,8 +70,6 @@ def _as_bool(value, default=True):
 
 @dataclass
 class Config:
-    """Runtime configuration for the B3 agent."""
-
     api_key: str = ""
     base_url: str = DEFAULT_BASE_URL
     model: str = DEFAULT_MODEL
@@ -82,6 +78,10 @@ class Config:
     timeout: float = 120.0
     max_retries: int = 3
     stream: bool = True
+    auto_upgrade: bool = True
+    memory_enabled: bool = True
+    skills_enabled: bool = True
+    self_improve_enabled: bool = True
     system_prompt: str = field(default=DEFAULT_SYSTEM_PROMPT)
 
     @classmethod
@@ -92,22 +92,23 @@ class Config:
             env = os.environ
         max_tokens = env.get("B3_MAX_TOKENS", "").strip()
         return cls(
-            api_key=(
-                env.get("B3_API_KEY", "").strip()
-                or env.get("OPENAI_API_KEY", "").strip()),
-            base_url=(
-                env.get("B3_BASE_URL", "").strip()
-                or env.get("OPENAI_BASE_URL", "").strip()
-                or DEFAULT_BASE_URL),
+            api_key=(env.get("B3_API_KEY", "").strip()
+                     or env.get("OPENAI_API_KEY", "").strip()),
+            base_url=(env.get("B3_BASE_URL", "").strip()
+                      or env.get("OPENAI_BASE_URL", "").strip()
+                      or DEFAULT_BASE_URL),
             model=env.get("B3_MODEL", "").strip() or DEFAULT_MODEL,
             temperature=_as_float(env.get("B3_TEMPERATURE"), 0.7),
             max_tokens=_as_int(max_tokens, None) if max_tokens else None,
             timeout=_as_float(env.get("B3_TIMEOUT"), 120.0),
             max_retries=max(0, _as_int(env.get("B3_MAX_RETRIES"), 3)),
             stream=_as_bool(env.get("B3_STREAM"), True),
-            system_prompt=(
-                env.get("B3_SYSTEM_PROMPT", "").strip()
-                or DEFAULT_SYSTEM_PROMPT),
+            auto_upgrade=_as_bool(env.get("B3_AUTO_UPGRADE"), True),
+            memory_enabled=_as_bool(env.get("B3_MEMORY"), True),
+            skills_enabled=_as_bool(env.get("B3_SKILLS"), True),
+            self_improve_enabled=_as_bool(env.get("B3_SELF_IMPROVE"), True),
+            system_prompt=(env.get("B3_SYSTEM_PROMPT", "").strip()
+                           or DEFAULT_SYSTEM_PROMPT),
         )
 
     @property
@@ -123,7 +124,6 @@ class Config:
 
     @property
     def chat_completions_url(self):
-        """Chat endpoint for any base URL (slash/full endpoint ok)."""
         return self._api_root + "/chat/completions"
 
     @property
@@ -139,13 +139,19 @@ class Config:
         return key[:3] + "..." + key[-4:]
 
     def describe(self):
+        def on_off(value):
+            return "on" if value else "off"
         lines = [
             "API base URL: " + self.base_url,
             "Chat endpoint: " + self.chat_completions_url,
             "Model: " + self.model,
             "API key: " + self.masked_key(),
             "Temperature: " + str(self.temperature),
-            "Streaming: " + ("on" if self.stream else "off"),
+            "Streaming: " + on_off(self.stream),
+            "Auto-upgrade: " + on_off(self.auto_upgrade),
+            "Memory: " + on_off(self.memory_enabled),
+            "Skills: " + on_off(self.skills_enabled),
+            "Self-improvement: " + on_off(self.self_improve_enabled),
             "Timeout: " + str(self.timeout) + "s",
             "Max retries: " + str(self.max_retries),
         ]
@@ -154,14 +160,17 @@ class Config:
         return "\n".join(lines)
 
     def save_env(self, path=".env"):
-        """Save settings to .env with private permissions."""
         target = Path(path)
         lines = [
             "B3_API_KEY=" + self.api_key,
             "B3_BASE_URL=" + self.base_url,
             "B3_MODEL=" + self.model,
             "B3_TEMPERATURE=" + str(self.temperature),
-            "B3_STREAM=" + ("true" if self.stream else "false"),
+            "B3_STREAM=" + str(self.stream).lower(),
+            "B3_AUTO_UPGRADE=" + str(self.auto_upgrade).lower(),
+            "B3_MEMORY=" + str(self.memory_enabled).lower(),
+            "B3_SKILLS=" + str(self.skills_enabled).lower(),
+            "B3_SELF_IMPROVE=" + str(self.self_improve_enabled).lower(),
         ]
         if "\n" not in self.system_prompt:
             lines.append("B3_SYSTEM_PROMPT=" + self.system_prompt)
