@@ -125,7 +125,7 @@ class APIClient:
             message = data["choices"][0]["message"]
         except (KeyError, IndexError, TypeError):
             raise APIError("Unexpected API response: " + str(data)[:300])
-        content = (message.get("content") or "").strip(); UsageStore().record(data.get("model") or self.config.model, data.get("usage") or {})
+        content = (message.get("content") or "").strip(); UsageStore().record(model=data.get("model") or self.config.model, provider=getattr(self.config, "provider", ""), usage=data.get("usage") or {})
         return ChatResult(
             content=content,
             usage=data.get("usage") or {},
