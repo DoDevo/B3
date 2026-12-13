@@ -260,3 +260,52 @@ down to a standard-library-only product. No third-party code or text is used.
 ---
 
 B3 — created and maintained by MD BIPLOB HOSSAIN.
+
+
+## v0.3.0 provider, auth, and parity mapping
+
+Hermes was studied file by file as a reference for features and UX only;
+all B3 code and wording are original. Key Hermes areas read: agent core
+and conversation loop, context compression, memory manager, skill
+commands and usage, checkpoints, subagents, CLI commands, doctor,
+cron, fallback config, MCP config, profiles, auth and provider setup,
+model catalogue, provider profile base, Nous and OpenRouter provider
+profiles, tool registry, session search, gateway entry, and scheduler.
+
+Hermes exposes 37 model-provider plugin directories: actual,
+ai-gateway, alibaba-coding-plan, alibaba, anthropic, arcee,
+azure-foundry, bedrock, commandcode, custom, deepinfra, deepseek,
+fireworks, gmi, huggingface, kilocode, kimi-coding, lmstudio, meta-ai,
+minimax, nebius-token-factory, nous, novita, nvidia, ollama-cloud,
+openai-codex, opencode-zen, openrouter, qwen-oauth, router, stepfun,
+tencent-tokenhub, upstage, vertex, xai, xiaomi, and zai. B3's
+catalogue in `b3_agent/providers.py` includes all 37 plus openai,
+google-gemini, and local ollama (40 entries), each with auth type,
+auth/key URL where verified, base URL, default model, and notes.
+
+Auth handling in B3 (`b3_agent/auth.py`, `advanced.py`, `cli.py`):
+API-key providers show where to get a key and store it privately;
+local Ollama/LM Studio need no key; custom accepts any
+OpenAI-compatible base URL, key, and model; device-code flow is
+implemented generically with polling, timeout, and refresh for
+providers that legitimately support third-party use. Nous Portal is
+presented with its portal URL and inference base URL, with plain
+notice that API use draws on Nous credits/subscription; B3 connects
+with the user's own Nous API key and never impersonates another
+app's OAuth client or embeds secrets. OpenAI Codex and Qwen OAuth
+are likewise explained honestly, with API-key alternatives. Bedrock
+and Vertex are marked as cloud-auth providers, not plain API keys.
+
+Parity status: agent loop, tools, memory, skills, self-improvement,
+providers/auth, compression, checkpoints/undo, approval policies,
+toolsets, session/memory search, scheduler/cron, profiles/personas,
+MCP, subagent delegate, plugins, Telegram gateway, doctor, update,
+backup, security audit, and terminal banner/status/prompt/suggestions
+are implemented or adapted smaller for stdlib-only Windows, Linux,
+and Termux. CLI subcommands: `B3` (chat), `B3 setup`, `B3 model`,
+`B3 doctor`, `B3 gateway`, `B3 cron`, `B3 backup`, `B3 update` /
+`B3 upgrade`, `B3 --run-due`, `B3 --version`, `B3 --help`.
+Deliberately skipped or adapted: proprietary OAuth impersonation,
+desktop GUI, heavy container/remote backends, and any feature that
+would require non-stdlib dependencies; these are explained in the
+product instead of being faked.
