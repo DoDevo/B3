@@ -111,31 +111,31 @@ def device_code_flow(device_url: str, token_url: str, client_id: str,
     verify_url = (start.get("verification_uri_complete") or start.get("verification_uri") or start.get("verification_url") or start.get("verify_url") or "")
     if not device_code or not verify_url:
         raise AuthError(f"provider did not return a device code: {start.get('error', start)}")
-        show(f"Open this URL to connect: {verify_url}")
-        if user_code:
-            show(f"Enter this code: {user_code}")
-        if open_browser:
-            try:
-                webbrowser.open(verify_url)
-            except Exception:
-                pass
-        interval = max(1, int(start.get("interval") or 5))
-        deadline = now() + int(start.get("expires_in") or 900)
-        while now() < deadline:
-            sleep(interval)
-            result = _post_form(token_url, {
-                "client_id": client_id, "device_code": device_code,
-                "grant_type": "urn:ietf:params:oauth:grant-type:device_code"}, opener=opener)
-            if result.get("access_token"):
-                return result
-            error = result.get("error", "")
-            if error == "authorization_pending":
-                continue
-            if error == "slow_down":
-                interval += 5
-                continue
-            raise AuthError(f"device auth failed: {error or result}")
-        raise AuthError("device auth timed out; run /connect again")
+    show(f"Open this URL to connect: {verify_url}")
+    if user_code:
+        show(f"Enter this code: {user_code}")
+    if open_browser:
+        try:
+            webbrowser.open(verify_url)
+        except Exception:
+            pass
+    interval = max(1, int(start.get("interval") or 5))
+    deadline = now() + int(start.get("expires_in") or 900)
+    while now() < deadline:
+        sleep(interval)
+        result = _post_form(token_url, {
+            "client_id": client_id, "device_code": device_code,
+            "grant_type": "urn:ietf:params:oauth:grant-type:device_code"}, opener=opener)
+        if result.get("access_token"):
+            return result
+        error = result.get("error", "")
+        if error == "authorization_pending":
+            continue
+        if error == "slow_down":
+            interval += 5
+            continue
+        raise AuthError(f"device auth failed: {error or result}")
+    raise AuthError("device auth timed out; run /connect again")
 
 
 def refresh_token(token_url: str, client_id: str, refresh: str,
