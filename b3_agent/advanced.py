@@ -6,7 +6,10 @@ from typing import Any, Dict, Optional
 from .auth import CredentialStore
 from .checkpoints import CheckpointStore, format_toolsets, normalise_policy, parse_toolsets
 from .compress import budget_status, compress_messages, make_api_summariser, messages_tokens
-from .gateway import GatewayConfig
+try:
+    from .gateway import gateway_status
+except Exception:
+    gateway_status = None
 from .mcp import McpManager
 from .platform_detect import data_dir
 from .plugins import WARNING as PLUGIN_WARNING, PluginManager, parse_enabled
@@ -163,7 +166,7 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
         if action == "usage":
             return SkillUsage().summary()
         if action in {"validate", "version"}:
-            skills = agent.skills.list() if hasattr(agent.skills, "list") else []
+            skills = agent.skills if isinstance(agent.skills, list) else []
             selected = [s for s in skills if not rest or s.name == rest]
             if not selected:
                 return f"Skill not found: {rest}"
@@ -238,5 +241,5 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
             return PLUGIN_WARNING + f"\nEnabled plugins: {config.plugins_enabled or '(none)'}"
         return manager.describe()
     if command == "/gateway":
-        return GatewayConfig.from_env().status() + " Start it with: B3 gateway"
+        return gateway_status() if gateway_status else "Gateway unavailable." + " Start it with: B3 gateway"
     return None
