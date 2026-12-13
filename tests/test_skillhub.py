@@ -45,7 +45,7 @@ class SkillHubTests(unittest.TestCase):
     def test_validate_rejects_bad_skills(self):
         for bad in ("no frontmatter at all",
                     skill_text(name="Bad Name!"),
-                    skill_text(body=""),
+                    chr(10).join(["---", "name: ok-name", "description: A long enough description.", "---", ""]),
                     "---\nname: ok-name\ndescription: short\n---\nbody\n"):
             with self.assertRaises(SkillHubError):
                 skillhub.validate_skill_text(bad)
