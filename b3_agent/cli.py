@@ -54,6 +54,8 @@ def build_parser():
                         help="show detected device and its install steps")
     parser.add_argument("--base-url", metavar="URL",
                         help="custom OpenAI-compatible API base URL")
+    parser.add_argument("--lang", metavar="CODE",
+        help="interface language code")
     parser.add_argument("--profile", metavar="NAME",
         help="config profile name")
     parser.add_argument("--model", metavar="MODEL", help="model name")
@@ -412,6 +414,10 @@ def _subcommand(argv):
             print("Import failed: " + str(exc))
             return 2
         return 0
+    if name in ("acp", "lsp", "dashboard"):
+        import importlib
+        module = importlib.import_module("." + name, __package__)
+        return int(module.main(rest) or 0)
     if name == "doctor":
         from .providers import doctor_report
         print(doctor_report(config, ping="--ping" in rest))
@@ -454,8 +460,7 @@ def _subcommand(argv):
             print("Usage: B3 cron list|add <schedule> <task>|remove|pause|resume <id>|run-due")
             return 2
         return 0
-    if name in ("backup", "restore", "backup-inspect", "completion",
-            "import-hermes"):
+    if name in ("backup", "restore", "backup-inspect", "completion", "import-hermes", "acp", "lsp", "dashboard"):
         from . import backup as backup_module
         if name == "backup":
             print("Warning: a backup may contain secrets. Keep it private.")
