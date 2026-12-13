@@ -93,3 +93,13 @@ clean:
 clean:
     Remove-Item -Recurse -Force -ErrorAction SilentlyContinue dist, build
     Get-ChildItem -Recurse -Directory -Filter __pycache__ | Remove-Item -Recurse -Force
+
+
+[group("packaging")]
+# Build the sdist into dist/ (needs the `build` package: pip install build)
+sdist:
+    {{ python }} -m build --sdist --outdir dist
+
+[group("packaging")]
+# Build wheel + sdist, mirroring the release artifacts (no signing)
+dist: wheel sdist
