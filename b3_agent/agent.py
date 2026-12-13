@@ -368,11 +368,11 @@ class Agent:
         try:
             if name == "read_file":
                 verdict = check_read_path(args.get("path", ""))
-            if verdict.decision is Decision.DENY:
-                return "Blocked read: " + verdict.reason
-            if verdict.decision is Decision.ASK and callable(self.approve_action) and not self.approve_action("Read " + str(args.get("path", "")) + " (" + verdict.reason + ")"):
-                return "Cancelled by user."
-            return redact_secrets(read_text_file(args.get("path", "")))
+                if verdict.decision is Decision.DENY:
+                    return "Blocked read: " + verdict.reason
+                if verdict.decision is Decision.ASK and callable(self.approve_action) and not self.approve_action("Read " + str(args.get("path", "")) + " (" + verdict.reason + ")"):
+                    return "Cancelled by user."
+                return redact_secrets(read_text_file(args.get("path", "")))
             if name == "list_dir":
                 return list_directory(args.get("path") or ".")
             if name == "calculate":
