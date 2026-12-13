@@ -375,3 +375,23 @@ __all__ = [
     "BUILTIN_PERSONAS", "PROFILE_FIELDS", "Profile", "ProfileStore",
     "resolve_persona", "validate_name",
 ]
+
+
+def rename_profile(store: ProfileStore, old: str, new: str) -> str:
+    """Rename a profile, moving its isolated directory with it."""
+    old_slug, new_slug = validate_name(old), validate_name(new)
+    data = store._load()
+    if old_slug not in data["profiles"]:
+        raise KeyError("unknown profile: %s" % old_slug)
+    if new_slug in data["profiles"]:
+        raise ValueError("profile already exists: %s" % new_slug)
+    store.get_profile(old_slug)  # materialise dirs before moving
+    data["profiles"][new_slug] = data["profiles"].pop(old_slug)
+    if data.get("active") == old_slug:
+        data["active"] = new_slug
+    store._save(data)
+    source, target = store.profile_dir(old_slug), store.profile_dir(new_slug)
+    if source.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source.replace(target)
+    return new_slug
