@@ -229,3 +229,28 @@ def import_profile(store: ProfileStore, source, name: Optional[str] = None,
 
 __all__ = ["FORMAT", "DistributionError", "export_profile",
            "import_profile", "inspect_distribution", "scrub_secrets"]
+
+
+def update_profile(store: ProfileStore, source, name: Optional[str] = None) -> str:
+    """Re-import a newer bundle over a profile, preserving local memory.
+
+    Distribution-owned files (config, persona, skills) are replaced;
+    the profile's own memory directory is never touched unless the
+    bundle itself carries memory files.
+    """
+    manifest = inspect_distribution(source)
+    slug = validate_name(name or str(manifest.get("name") or "imported"))
+    if not store.exists(slug):
+        return import_profile(store, source, name=slug)
+    memory_before = {}
+    memory_dir = store.get_profile(slug).memory_dir
+    if memory_dir.exists() and not manifest.get("includes_memory"):
+        for path in memory_dir.rglob("*"):
+            if path.is_file() and not path.is_symlink():
+                memory_before[path.relative_to(memory_dir)] = path.read_bytes()
+    import_profile(store, source, name=slug, overwrite=True)
+    for rel, data in memory_before.items():
+        target = memory_dir / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
+    return slug
