@@ -99,23 +99,22 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
         if command in ("/soul", "/context", "/learn", "/proposals",
                 "/voice", "/speak", "/transcribe", "/browser", "/screenshot"):
             return _lane_command(agent, command, arg)
-        if command == "/catalog":
-                lines = []
-                try:
-                    from .plugin_sources import discover_all
-    
-                    for item in discover_all():
-                        text = str(item)
-                        if not arg or arg.lower() in text.lower():
-                                lines.append(text)
-                    except Exception as error:
-                            lines.append("Catalog discovery unavailable: " + str(error))
-                    for skill in getattr(agent, "skills", []):
-                        if not arg or arg.lower() in skill.name.lower():
-                            lines.append("skill: " + skill.name + " - " + skill.description)
-                    translator = getattr(agent, "translator", None)
-                    heading = translator("catalog.found", count=len(lines)) if translator else (str(len(lines)) + " catalog entries")
-                    return heading + chr(10) + (chr(10).join(lines) or "No catalog entries.")
+    if command == "/catalog":
+        lines = []
+        try:
+            from .plugin_sources import discover_all
+            for item in discover_all():
+                text = str(item)
+                if not arg or arg.lower() in text.lower():
+                    lines.append(text)
+        except Exception as error:
+            lines.append("Catalog discovery unavailable: " + str(error))
+        for skill in getattr(agent, "skills", []):
+            if not arg or arg.lower() in skill.name.lower():
+                lines.append("skill: " + skill.name + " - " + skill.description)
+        translator = getattr(agent, "translator", None)
+        heading = translator("catalog.found", count=len(lines)) if translator else (str(len(lines)) + " catalog entries")
+        return heading + chr(10) + (chr(10).join(lines) or "No catalog entries.")
                 if command == "/backend":
                     if arg:
                         agent.config.backend = arg.split()[0]
