@@ -175,7 +175,7 @@ class Agent:
 
     def _chat_with_fallback(self, messages, tools, on_token):
         try:
-            return self.client.chat(messages, tools=tools, on_token=on_token)
+            return self.client.chat(messages, tools=tools)
         except APIError:
             fallback = getattr(self.config, "fallback_model", "")
             if not fallback or fallback == self.config.model:
@@ -183,7 +183,7 @@ class Agent:
             primary = self.config.model
             self.config.model = fallback
             try:
-                return self.client.chat(messages, tools=tools, on_token=on_token)
+                return self.client.chat(messages, tools=tools)
             finally:
                 self.config.model = primary
 
@@ -192,7 +192,7 @@ class Agent:
         if not raw.strip():
             return True
         enabled = {part.strip() for part in raw.split(",") if part.strip()}
-        groups = {"files": {"read_text_file", "write_text_file", "list_directory"}, "shell": {"run_command"}, "memory": {"memory_save", "memory_recall"}, "skills": {"list_skills", "load_skill"}, "system": {"system_info", "calculate"}}
+        groups = {"files": {"read_file", "write_file", "list_files"}, "shell": {"run_command"}, "memory": {"memory_save", "memory_recall"}, "skills": {"list_skills", "load_skill"}, "system": {"system_info", "calculate"}}
         for group, names in groups.items():
             if name in names:
                 return group in enabled
@@ -241,7 +241,7 @@ class Agent:
                 return str(manager.call(name, arguments))
             except Exception as exc:
                 return "External tool failed: " + str(exc)
-        if name == "write_text_file":
+        if name in ("write_file", "write_text_file"):
             try:
                 CheckpointStore().snapshot(str(arguments.get("path", "")), reason="write_text_file")
             except Exception:
@@ -323,7 +323,7 @@ class Agent:
         final = ""
         for _step in range(MAX_TOOL_STEPS + 1):
             try:
-                result = self.client.chat(messages, tools=TOOL_SCHEMAS)
+                result = self._chat_with_fallback(messages, TOOL_SCHEMAS + self._external
             except APIError as error:
                 if "tool" in str(error).lower():
                     if not self._tool_fallback_noted:
@@ -366,6 +366,7 @@ class Agent:
         else:
             final = ("Stopped after " + str(MAX_TOOL_STEPS)
                      + " tool steps. Ask me to continue if needed.")
+        self.last_user_text = text
         self.session.add("user", text)
         self.session.add("assistant", final)
         if status_lines and on_status is None:
@@ -392,6 +393,7 @@ class Agent:
         except APIError as error:
             yield "API error: " + str(error)
             return
+        self.last_user_text = text
         self.session.add("user", text)
         self.session.add("assistant", "".join(pieces))
 
@@ -436,10 +438,6 @@ class Agent:
             return "Usage: /skill <name>, /skill off, /skill rollback <name>"
         if parts[0].lower() == "off":
             self.active_skill = None
-        self.last_user_text = ""
-        self.stop_requested = False
-        self._mcp_manager = None
-        self._plugin_manager = None
             self._refresh_system_context()
             return "Skill deactivated."
         if parts[0].lower() == "rollback":
@@ -460,8 +458,15 @@ class Agent:
         parts = text.split(maxsplit=1)
         command = parts[0].lower()
         argument = parts[1].strip() if len(parts) > 1 else ""
+        try:
+            from .advanced import handle_advanced
+            advanced_result = handle_advanced(self, command, argument)
+        except Exception:
+            advanced_result = None
+        if advanced_result is not None:
+            return advanced_result
         if command == "/help":
-            return HELP_TEXT
+            return HELP_TEXT + chr(10) + chr(10) + "Advanced commands:" + chr(10) + chr(1
         if command in ("/settings", "/setup"):
             return ("Use " + command + " inside the interactive b3 "
                     "terminal.\n" + self.config.describe())
