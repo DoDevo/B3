@@ -237,3 +237,54 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# -- audit additions: regression comparison, per-tag, repeats --
+def compare_reports(baseline: dict, current: dict) -> dict:
+    """Diff two eval reports: regressions, fixes, score delta per case."""
+    base = {r["id"]: r for r in baseline.get("results", [])}
+    cur = {r["id"]: r for r in current.get("results", [])}
+    regressions, fixes, deltas = [], [], {}
+    for case_id in sorted(set(base) | set(cur)):
+        before, after = base.get(case_id), cur.get(case_id)
+        if before and after:
+            deltas[case_id] = round(after["score"] - before["score"], 6)
+            if before["passed"] and not after["passed"]:
+                regressions.append(case_id)
+            if after["passed"] and not before["passed"]:
+                fixes.append(case_id)
+    return {"regressions": regressions, "fixes": fixes, "deltas": deltas,
+            "added": sorted(set(cur) - set(base)),
+            "removed": sorted(set(base) - set(cur)),
+            "score_delta": round(current["summary"]["score"] -
+                                 baseline["summary"]["score"], 6)}
+
+
+def aggregate_by_tag(report: dict) -> dict:
+    tags: dict[str, dict] = {}
+    for result in report.get("results", []):
+        for tag in result.get("tags") or ["(untagged)"]:
+            entry = tags.setdefault(tag, {"cases": 0, "passed": 0, "score_sum": 0.0})
+            entry["cases"] += 1
+            entry["passed"] += 1 if result["passed"] else 0
+            entry["score_sum"] += result["score"]
+    for entry in tags.values():
+        entry["mean_score"] = round(entry.pop("score_sum") / entry["cases"], 6)
+    return tags
+
+
+def run_repeated(cases: list[EvalCase], responder: Responder, repeats: int = 3) -> dict:
+    """Run the set N times; report mean/min/max score (flakiness view)."""
+    if repeats < 1:
+        raise ValueError("repeats must be >= 1")
+    reports = [run_evals(cases, responder) for _ in range(repeats)]
+    scores = [r["summary"]["score"] for r in reports]
+    per_case: dict[str, list[float]] = {}
+    for report in reports:
+        for result in report["results"]:
+            per_case.setdefault(result["id"], []).append(result["score"])
+    flaky = sorted(cid for cid, vals in per_case.items() if len(set(vals)) > 1)
+    return {"repeats": repeats, "scores": scores,
+            "mean_score": round(sum(scores) / len(scores), 6),
+            "min_score": min(scores), "max_score": max(scores),
+            "flaky_cases": flaky, "last_report": reports[-1]}
