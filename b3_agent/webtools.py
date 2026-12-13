@@ -748,3 +748,212 @@ def call_tool(name, arguments=None, env=None):
         return handler(dict(arguments or {}), env)
     except Exception as exc:  # a tool must never crash the agent loop
         return _fail("Tool %s failed: %s" % (name, exc))
+
+
+# ---------------------------------------------------------------------------
+# Additional tools: batch extraction, links, image editing, video
+# ---------------------------------------------------------------------------
+
+class _LinkExtractor(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.hrefs = []
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() == "a":
+            href = (dict(attrs).get("href") or "").strip()
+            if href:
+                self.hrefs.append(href)
+
+
+def extract_links(html, base_url="", limit=100):
+    """Return de-duplicated absolute http(s) links found in ``html``."""
+    parser = _LinkExtractor()
+    try:
+        parser.feed(html or "")
+        parser.close()
+    except Exception:
+        pass
+    links = []
+    seen = set()
+    for href in parser.hrefs:
+        absolute = urllib.parse.urljoin(base_url, href).split("#")[0]
+        if absolute.startswith(("http://", "https://")) and absolute not in seen:
+            seen.add(absolute)
+            links.append(absolute)
+            if len(links) >= _clamp(limit, 1, 500, 100):
+                break
+    return links
+
+
+def web_extract(urls, max_chars=DEFAULT_MAX_CHARS, timeout=DEFAULT_TIMEOUT,
+                allow_private=False, opener=None):
+    """Fetch up to five pages in one call (the batch form of web_fetch)."""
+    if isinstance(urls, str):
+        urls = [urls]
+    wanted = [str(url).strip() for url in (urls or []) if str(url).strip()][:5]
+    if not wanted:
+        return _fail("At least one URL is required.")
+    results = [web_fetch(url, max_chars=max_chars, timeout=timeout,
+                         allow_private=allow_private, opener=opener)
+               for url in wanted]
+    return {"ok": any(row.get("ok") for row in results), "results": results,
+            "count": len(results),
+            "succeeded": sum(1 for row in results if row.get("ok"))}
+
+
+def _image_items(payload, include_b64=False):
+    images = []
+    for item in ((payload or {}).get("data") or []):
+        if not isinstance(item, dict):
+            continue
+        entry = {"url": item.get("url") or "",
+                 "revised_prompt": item.get("revised_prompt") or "",
+                 "has_b64": bool(item.get("b64_json"))}
+        if include_b64 and item.get("b64_json"):
+            entry["b64_json"] = item["b64_json"]
+        images.append(entry)
+    return images
+
+
+def image_edit(image, prompt, model=None, size="1024x1024", timeout=90,
+               opener=None, env=None, base_url=None, api_key=None,
+               include_b64=False):
+    """Edit a local image file (or raw bytes) via ``/images/edits``."""
+    prompt = str(prompt or "").strip()
+    if not prompt:
+        return _fail("An edit prompt is required.")
+    if isinstance(image, (bytes, bytearray)):
+        data, filename = bytes(image), "image.png"
+    else:
+        path = Path(str(image or "")).expanduser()
+        if not path.is_file():
+            return _fail("Image file not found: %s" % image)
+        if path.stat().st_size > MAX_IMAGE_BYTES:
+            return _fail("That image is larger than %d bytes." % MAX_IMAGE_BYTES)
+        data, filename = path.read_bytes(), path.name
+    if not data:
+        return _fail("That image is empty.")
+    missing = _api_unavailable(env, base_url, api_key)
+    if missing:
+        return missing
+    model = (model or _env(env, "B3_IMAGE_MODEL") or "gpt-image-1").strip()
+    mime = mimetypes.guess_type(filename)[0] or "image/png"
+    body, content_type = _multipart(
+        {"model": model, "prompt": prompt, "size": str(size)},
+        "image", filename, data, mime)
+    timeout = _clamp(timeout, 1, MAX_TIMEOUT, 90)
+    request = _api_request("/images/edits", env, base_url, api_key,
+                           body=body, content_type=content_type)
+    try:
+        with _open(request, timeout, opener) as response:
+            raw, _ = _read_bounded(response, MAX_MAX_BYTES)
+            payload = json.loads(_decode(raw, response))
+    except urllib.error.HTTPError as exc:
+        return _http_error(exc)
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        return _fail("Image edit request failed: %s" % exc)
+    except ValueError:
+        return _fail("The configured API did not return JSON.")
+    images = _image_items(payload, include_b64)
+    if not images:
+        return _fail("The API reply did not contain an image.")
+    return {"ok": True, "model": model, "images": images}
+
+
+def video_describe(video, prompt="Describe this video.", model=None, timeout=90,
+                   opener=None, env=None, base_url=None, api_key=None):
+    """Ask a video-capable model about a video URL or local video file.
+
+    Provider support varies; when the configured API rejects video input
+    the error is returned as a plain dict. Model: ``B3_VIDEO_MODEL``, else
+    ``B3_VISION_MODEL``, else ``B3_MODEL``.
+    """
+    video = str(video or "").strip()
+    if video.startswith(("http://", "https://", "data:video/")):
+        reference = video
+    else:
+        path = Path(video).expanduser()
+        if not path.is_file():
+            return _fail("Video file not found: %s" % video)
+        if path.stat().st_size > MAX_AUDIO_BYTES:
+            return _fail("That video is larger than %d bytes." % MAX_AUDIO_BYTES)
+        mime = mimetypes.guess_type(path.name)[0] or "video/mp4"
+        if not mime.startswith("video/"):
+            return _fail("That file does not look like a video (%s)." % mime)
+        reference = "data:%s;base64,%s" % (
+            mime, base64.b64encode(path.read_bytes()).decode("ascii"))
+    model = (model or _env(env, "B3_VIDEO_MODEL", "B3_VISION_MODEL", "B3_MODEL")).strip()
+    if not model:
+        return _fail("No video model is configured. Set B3_VIDEO_MODEL or B3_MODEL.",
+                     unavailable=True)
+    payload = {"model": model, "messages": [{"role": "user", "content": [
+        {"type": "text", "text": str(prompt or "Describe this video.")},
+        {"type": "video_url", "video_url": {"url": reference}},
+    ]}]}
+    result = _api_json("/chat/completions", payload, timeout, opener, env,
+                       base_url, api_key)
+    if not result.get("ok"):
+        return result
+    try:
+        content = result["data"]["choices"][0]["message"]["content"]
+    except (KeyError, IndexError, TypeError):
+        return _fail("The API reply did not contain a description.")
+    if isinstance(content, list):
+        content = "".join(str(part.get("text") or "") for part in content
+                          if isinstance(part, dict))
+    return {"ok": True, "model": model, "description": str(content).strip()}
+
+
+# Friendly aliases matching the names other agents/settings may use.
+describe_image = vision_describe
+speech_to_text = transcribe_audio
+
+# Register the additional tools alongside the originals above.
+TOOLSETS["web"].append("web_extract")
+TOOLSETS["vision"].extend(["image_edit", "video_describe"])
+_HANDLERS.update({
+    "web_extract": lambda args, env: web_extract(
+        args.get("urls") or args.get("url"),
+        max_chars=args.get("max_chars", DEFAULT_MAX_CHARS)),
+    "image_edit": lambda args, env: image_edit(
+        args.get("image"), args.get("prompt"),
+        size=args.get("size") or "1024x1024", env=env),
+    "video_describe": lambda args, env: video_describe(
+        args.get("video"), prompt=args.get("prompt") or "Describe this video.",
+        env=env),
+})
+
+_availability_core = availability
+_openai_tools_core = openai_tools
+
+
+def availability(env=None):
+    """Availability for every tool in this module, extras included."""
+    ready = _availability_core(env)
+    base, key = _api_settings(env)
+    ready["web_extract"] = True
+    ready["image_edit"] = bool(base and key)
+    ready["video_describe"] = bool(base and key)
+    return ready
+
+
+def openai_tools(env=None, include_unavailable=False):
+    """Function-calling schemas for every tool, extras included."""
+    specs = _openai_tools_core(env, include_unavailable=True)
+    specs.extend([
+        _spec("web_extract", "Fetch up to five public web pages as readable text.",
+              {"urls": {"type": "array", "items": {"type": "string"},
+                        "maxItems": 5}},
+              ["urls"]),
+        _spec("image_edit", "Edit a local image file from a text prompt.",
+              {"image": {"type": "string"}, "prompt": {"type": "string"}},
+              ["image", "prompt"]),
+        _spec("video_describe", "Describe a video given by URL or local file path.",
+              {"video": {"type": "string"}, "prompt": {"type": "string"}},
+              ["video"]),
+    ])
+    if include_unavailable:
+        return specs
+    ready = availability(env)
+    return [spec for spec in specs if ready.get(spec["function"]["name"], False)]
