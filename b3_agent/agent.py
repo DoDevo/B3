@@ -24,6 +24,11 @@ from .checkpoints import CheckpointStore, needs_approval
 from .tools import (
     calculate, list_directory, read_text_file, run_command,
     system_info, write_text_file)
+from .approval import ApprovalGate, Decision, check_read_path, propose_write, scan_mcp_tools, sanitize_tool_schema
+from .backends import make_backend
+from .i18n import get_translator
+from .render import Renderer
+from .security import injection_warnings, mark_untrusted, redact_secrets, scan_before_write
 
 COMMANDS = [
     ("/help", "Show this help"),
@@ -37,6 +42,10 @@ COMMANDS = [
     ("/remember", "Remember a fact: /remember <text>"),
     ("/memory", "List/search/forget/export long-term memory"),
     ("/skills", "List available skills"),
+    ("/catalog", "Browse plugin/skill catalog: /catalog [query]"),
+    ("/backend", "Show or set terminal backend: /backend [name]"),
+    ("/profile", "Show profile and its directory"),
+    ("/lang", "Show or set language: /lang [code]"),
     ("/skill", "Activate a skill: /skill <name> or /skill off"),
     ("/learn", "Save a lesson: /learn <text>"),
     ("/lessons", "List recent lessons"),
@@ -114,6 +123,61 @@ TOOL_SCHEMAS = [
 ]
 
 
+def _extra_tool_schemas():
+    schemas = []
+    seen = {s.get("function", {}).get("name") for s in TOOL_SCHEMAS}
+    for mod_name in ("speech", "speech_local", "browser_tool", "browser_cdp"):
+        try:
+            module = __import__("b3_agent." + mod_name, fromlist=["TOOL_SPECS"])
+            for spec in getattr(module, "TOOL_SPECS", []):
+                name = spec.get("function", {}).get("name") if isinstance(spec, dict) else None
+                if name and name not in seen:
+                    seen.add(name)
+                    schemas.append(spec)
+        except Exception:
+            continue
+    return schemas
+
+
+_EXTRA_TOOL_NAMES = {"speak", "transcribe", "speech_status", "transcribe_local", "speak_local", "convert_audio", "browser_render", "browser_screenshot", "browser_action", "browser_tabs", "browser_snapshot", "browser_cdp_action"}
+
+
+def _call_extra_tool(name, args):
+    import inspect
+
+    for mod_name in ("speech", "speech_local", "browser_tool", "browser_cdp"):
+        try:
+            module = __import__("b3_agent." + mod_name, fromlist=[name])
+        except Exception:
+            continue
+        func = getattr(module, name, None)
+        if not callable(func):
+            continue
+        params = [p for p in inspect.signature(func).parameters.values() if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD, p.KEYWORD_ONLY)]
+        kwargs = {p.name: args[p.name] for p in params if p.name in args}
+        return str(func(**kwargs))
+    return "Tool not available: " + name
+
+
+def _skill_visible(skill):
+    for attr in ("quarantined", "archived", "disabled"):
+        if getattr(skill, attr, False):
+            return False
+    state = str(getattr(skill, "state", "") or getattr(skill, "status", "")).lower()
+    if state in {"quarantined", "archived", "disabled"}:
+        return False
+    try:
+        from . import skill_curator
+
+        for check in ("is_quarantined", "is_archived", "is_disabled"):
+            fn = getattr(skill_curator, check, None)
+            if callable(fn) and fn(getattr(skill, "name", "")):
+                return False
+    except Exception:
+        pass
+    return True
+
+
 class Agent:
     def __init__(self, config=None, client=None, session=None,
                  approve_run=None, approve_action=None,
@@ -139,6 +203,21 @@ class Agent:
         self.stop_requested = False
         self._mcp_manager = None
         self._plugin_manager = None
+        self.gate = ApprovalGate(allowlist=getattr(self.config, "approval_allowlist", None) or getattr(self.config, "allowlist", None))
+        self.translator = get_translator(getattr(self.config, "language", "en") or "en")
+        self.renderer = Renderer()
+        try:
+            self.backend = make_backend(self.config, approve=self.approve_action)
+        except Exception:
+            self.backend = None
+        try:
+            from .skill_curator import sync_bundled
+
+            sync_bundled(self.user_skills_dir)
+        except Exception:
+            pass
+        self.skills = [s for s in self.skills if _skill_visible(s)]
+        self.tool_schemas = TOOL_SCHEMAS + _extra_tool_schemas()
         if not any(m.get("role") == "system" for m in self.session.messages):
             self.session.messages.insert(
                 0, {"role": "system", "content": self.config.system_prompt})
@@ -246,7 +325,7 @@ class Agent:
                 tools.extend(getter())
         except Exception:
             pass
-        for module_name in ("speech", "browser_tools",
+        for module_name in ("speech", "browser_tool",
                 "speech_local", "browser_cdp"):
             try:
                 import importlib
@@ -286,7 +365,12 @@ class Agent:
         args = arguments or {}
         try:
             if name == "read_file":
-                return read_text_file(args.get("path", ""))
+                verdict = check_read_path(args.get("path", ""))
+            if verdict.decision is Decision.DENY:
+                return "Blocked read: " + verdict.reason
+            if verdict.decision is Decision.ASK and callable(self.approve_action) and not self.approve_action("Read " + str(args.get("path", "")) + " (" + verdict.reason + ")"):
+                return "Cancelled by user."
+            return redact_secrets(read_text_file(args.get("path", "")))
             if name == "list_dir":
                 return list_directory(args.get("path") or ".")
             if name == "calculate":
@@ -320,7 +404,13 @@ class Agent:
             if name == "write_file":
                 path = args.get("path", "")
                 content = args.get("content", "")
-                description = ("write_file " + str(path) + " ("
+                proposal = propose_write(path, str(content))
+                if proposal.blocked:
+                    return proposal.summary()
+                scan = scan_before_write(path, str(content))
+                if getattr(scan, "blocked", False):
+                    return "Blocked write: " + str(getattr(scan, "reason", scan))
+                description = proposal.summary() + chr(10) + ("write_file " + str(path) + " ("
                                + str(len(str(content))) + " characters)")
                 if not self._approved(description):
                     return "Refused: user did not approve writing " + str(path)
@@ -329,9 +419,20 @@ class Agent:
                 command = args.get("command", "")
                 if not self._approved("run_command " + str(command)):
                     return "Refused: user did not approve running: " + str(command)
-                return run_command(command)
+                outcome = self.gate.evaluate(str(command))
+            if outcome.decision is Decision.DENY:
+                return "Blocked command: " + outcome.reason
+            if self.backend is not None and getattr(self.config, "backend", "local") not in ("", "local"):
+                result = self.backend.run(str(command))
+                return redact_secrets(str(getattr(result, "stdout", "") or "") + str(getattr(result, "stderr", "") or "") or str(result))
+            return redact_secrets(run_command(command))
         except (FileNotFoundError, OSError, ValueError) as error:
             return "Error: " + str(error)
+        if name in _EXTRA_TOOL_NAMES:
+            try:
+                return mark_untrusted(_call_extra_tool(name, args), source=name)
+            except Exception as error:
+                return "Error: " + str(error)
         return "Error: unknown tool " + str(name)
 
     @staticmethod
@@ -493,7 +594,10 @@ class Agent:
                 self.skills = load_skills(user_dir=self.user_skills_dir)
                 return "Rolled back skill " + name + " to its previous version."
             return "No previous version found for skill " + name
-        skill = find_skill(argument, self.skills)
+            action = parts[0].lower()
+            if action in {"bundle", "pin", "curate", "archived", "restore", "tap", "scan", "trust", "quarantine", "release", "lock", "verify", "audit"}:
+                return self._skill_curator_command(action, parts[1].strip() if len(parts) > 1 else "")
+            skill = find_skill(argument, self.skills)
         if skill is None:
             names = ", ".join(s.name for s in self.skills)
             return "No skill named " + argument + ". Available: " + names
@@ -501,7 +605,38 @@ class Agent:
         self._refresh_system_context()
         return "Skill active: " + skill.name + " - " + skill.description
 
-    def _command(self, text):
+    def _skill_curator_command(self, action, rest):
+            import inspect
+
+            from . import skill_curator
+
+            names = {"bundle": ["create_bundle", "bundle_skills", "list_bundles"], "pin": ["pin_skill", "pin"], "curate": ["curate", "run_curator"], "archived": ["list_archived", "archived_skills"], "restore": ["restore_skill", "restore"], "tap": ["add_tap", "list_taps", "tap"], "scan": ["scan_skill", "scan_skills"], "trust": ["trust_skill", "set_trust"], "quarantine": ["quarantine_skill", "quarantine"], "release": ["release_skill", "release_quarantine"], "lock": ["lock_skill", "lock"], "verify": ["verify_skill", "verify"], "audit": ["audit_skills", "audit"]}
+            for name in names.get(action, []):
+                func = getattr(skill_curator, name, None)
+                if not callable(func):
+                    continue
+                params = list(inspect.signature(func).parameters)
+                args = rest.split()
+                kwargs = {}
+                if "root" in params:
+                    kwargs["root"] = self.user_skills_dir
+                if "user_dir" in params:
+                    kwargs["user_dir"] = self.user_skills_dir
+                positional = [p for p in params if p not in kwargs]
+                values = args[:len(positional)]
+                if action == "bundle" and len(positional) >= 2 and len(args) >= 2:
+                    values = [args[0], args[1:]]
+                try:
+                    result = func(*values, **kwargs)
+                except TypeError:
+                    result = func(rest, **kwargs) if rest else func(**kwargs)
+                self.skills = [s for s in load_skills(user_dir=self.user_skills_dir) if _skill_visible(s)]
+                if isinstance(result, (list, tuple)):
+                    return chr(10).join(str(item) for item in result) or ("No " + action + " results.")
+                return str(result) if result is not None else ("Skill " + action + " done.")
+            return "Skill curator action not available: " + action
+
+        def _command(self, text):
         parts = text.split(maxsplit=1)
         command = parts[0].lower()
         argument = parts[1].strip() if len(parts) > 1 else ""
