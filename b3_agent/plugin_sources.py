@@ -357,3 +357,54 @@ def collect_registrations(module: Any) -> Dict[str, Dict[str, Any]]:
                 if isinstance(extra.get(key), dict):
                     out[key].update(extra[key])
     return out
+
+
+
+class PluginState:
+    """Persisted enable/disable choices, separate from capability grants.
+
+    A plugin is enabled unless the user explicitly disabled it here;
+    discovery-level disabling (untrusted project, bad manifest) still
+    wins because ``apply`` only ever turns plugins off.
+    """
+
+    def __init__(self, path: Any) -> None:
+        self.path = Path(path)
+        self._disabled: Set[str] = set()
+        try:
+            loaded = json.loads(self.path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                self._disabled = {str(n) for n in loaded.get("disabled") or []}
+        except (OSError, ValueError):
+            self._disabled = set()
+
+    def _save(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix(self.path.suffix + ".tmp")
+        fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        try:
+            payload = json.dumps({"disabled": sorted(self._disabled)},
+                                 indent=2)
+            os.write(fd, payload.encode("utf-8"))
+        finally:
+            os.close(fd)
+        os.replace(str(tmp), str(self.path))
+
+    def is_enabled(self, name: str) -> bool:
+        return name not in self._disabled
+
+    def set_enabled(self, name: str, enabled: bool) -> None:
+        if enabled:
+            self._disabled.discard(name)
+        else:
+            self._disabled.add(name)
+        self._save()
+
+    def apply(self, sources: Dict[str, PluginSource]
+              ) -> Dict[str, PluginSource]:
+        for name, source in sources.items():
+            if name in self._disabled:
+                source.enabled = False
+                if not source.error:
+                    source.error = "disabled by the user"
+        return sources
