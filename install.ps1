@@ -1,7 +1,6 @@
 # B3 installer for Windows (PowerShell).
-# Detects Python, installs it with winget if missing, creates a `b3`
-# command, adds it to your user PATH, and runs the self-check.
-# B3 itself needs no dependencies: Python standard library only.
+# After this one-time install, open a new terminal and type B3.
+# No need to write py or python3 ever again.
 
 $ErrorActionPreference = "Stop"
 $B3Dir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -44,27 +43,26 @@ Write-Host "Python: $(& $Python --version)"
 $BinDir = Join-Path $env:USERPROFILE ".local\bin"
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
 
-$Launcher = Join-Path $BinDir "b3.cmd"
-@"
+foreach ($Name in @("b3", "B3")) {
+    $Launcher = Join-Path $BinDir "$Name.cmd"
+    @"
 @echo off
 "$Python" "$B3Dir\b3.py" %*
 "@ | Set-Content -Path $Launcher -Encoding ASCII
-Write-Host "Launcher installed: $Launcher"
+    Write-Host "Launcher installed: $Launcher"
+}
 
 $UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
 if ($UserPath -notlike "*$BinDir*") {
-    [Environment]::SetEnvironmentVariable(
-        "Path", "$UserPath;$BinDir", "User")
+    [Environment]::SetEnvironmentVariable("Path", "$UserPath;$BinDir", "User")
     $env:Path = "$env:Path;$BinDir"
-    Write-Host "Added $BinDir to your user PATH (new terminals will see it)."
+    Write-Host "Added $BinDir to your user PATH."
 }
 
 Write-Host "Running B3 self-check..."
 & $Python (Join-Path $B3Dir "b3.py") --check
 
 Write-Host ""
-Write-Host "B3 is installed. Next steps:"
-Write-Host "  1. Get a free API key: https://openrouter.ai/keys"
-Write-Host "     (or use any custom OpenAI-compatible API base URL)"
-Write-Host "  2. Open a new terminal and run: b3"
-Write-Host "     First run asks for your API base URL, key, and model."
+Write-Host "B3 is installed."
+Write-Host "Open a new terminal and type B3."
+Write-Host "First run goes straight into setup, then the chat screen."
