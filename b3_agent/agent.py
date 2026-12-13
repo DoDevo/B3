@@ -636,142 +636,142 @@ class Agent:
                 return str(result) if result is not None else ("Skill " + action + " done.")
             return "Skill curator action not available: " + action
 
-        def _command(self, text):
-                parts = text.split(maxsplit=1)
-                command = parts[0].lower()
-                argument = parts[1].strip() if len(parts) > 1 else ""
+    def _command(self, text):
+            parts = text.split(maxsplit=1)
+            command = parts[0].lower()
+            argument = parts[1].strip() if len(parts) > 1 else ""
+            try:
+                from .advanced import handle_advanced
+                advanced_result = handle_advanced(self, command, argument)
+            except Exception:
+                advanced_result = None
+            if advanced_result is not None:
+                return advanced_result
+            if command == "/help":
+                known = {n for n, _ in COMMANDS}
+                extra = [n + " - " + d for n, d in all_commands()
+                    if n not in known]
+                return HELP_TEXT + chr(10) + chr(10).join(extra)
+            if command in ("/settings", "/setup"):
+                return ("Use " + command + " inside the interactive b3 "
+                        "terminal.\n" + self.config.describe())
+            if command in ("/upgrade", "/update"):
+                from .updater import run_upgrade
+                lines = []
+                result = run_upgrade(print_fn=lines.append, restart=False)
+                if result.get("status") == "updated":
+                    lines.append("Restart B3 (/exit, then b3) to use "
+                                 "the new version.")
+                return "\n".join(lines)
+            if command == "/version":
+                from .updater import version_text
+                return version_text()
+            if command == "/remember":
+                if not argument:
+                    return "Usage: /remember <text>"
+                if not self.config.memory_enabled or self.memory is None:
+                    return "Memory is turned off. Turn it on in /settings."
+                entry = self.memory.add(argument)
+                self._refresh_system_context()
+                return "✓ Remembered #" + str(entry.id) + ": " + entry.text
+            if command == "/memory":
+                return self._memory_command(argument)
+            if command == "/skills":
+                if not self.config.skills_enabled:
+                    return "Skills are turned off. Turn them on in /settings."
+                if not self.skills:
+                    return "No skills found."
+                lines = ["Available skills (/skill <name> to activate):"]
+                for skill in self.skills:
+                    marker = " (active)" if skill is self.active_skill else ""
+                    lines.append("  " + skill.describe() + marker)
+                return "\n".join(lines)
+            if command == "/skill":
+                return self._skill_command(argument)
+            if command == "/learn":
+                if not self.config.self_improve_enabled:
+                    return "Self-improvement is off. Turn it on in /settings."
+                if not argument:
+                    return "Usage: /learn <what worked / failed / next time>"
+                if self.memory is None:
+                    return "Memory is turned off, so lessons cannot be saved."
+                entry = record_lesson(self.memory, argument)
+                return "✓ Lesson saved #" + str(entry.id)
+            if command == "/lessons":
+                if self.memory is None:
+                    return "Memory is turned off."
+                lessons = list_lessons(self.memory)
+                if not lessons:
+                    return "No lessons yet. Use /learn <text>."
+                return "\n".join(entry.describe() for entry in lessons)
+            if command == "/improve":
+                if not self.config.self_improve_enabled:
+                    return "Self-improvement is off. Turn it on in /settings."
+                proposal = propose_improvement(
+                    session=self.session, memory=self.memory, skills=self.skills)
+                text_out = proposal_text(proposal)
+                if self.approve_action is None:
+                    return text_out + "\nNot saved (approval is required)."
+                saved = apply_improvement(
+                    proposal, self.memory,
+                    approve_fn=lambda _text: self._approved(
+                        "save this self-improvement proposal"),
+                    user_skills_dir=self.user_skills_dir)
+                if saved:
+                    self.skills = load_skills(user_dir=self.user_skills_dir)
+                    return (text_out + "\n✓ Saved to memory and as user skill "
+                            + proposal["skill_name"] + ".")
+                return text_out + "\nNot saved."
+            if command == "/ping":
+                if not self.config.has_api_key:
+                    return SETUP_TEXT
                 try:
-                    from .advanced import handle_advanced
-                    advanced_result = handle_advanced(self, command, argument)
+                    return "✓ " + self.client.ping()
+                except APIError as error:
+                    return "✗ Connection failed: " + str(error)
+            if command == "/time":
+                return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            if command == "/calc":
+                if not argument:
+                    return "Usage: /calc 2+3*4"
+                try:
+                    return str(calculate(argument))
                 except Exception:
-                    advanced_result = None
-                if advanced_result is not None:
-                    return advanced_result
-                if command == "/help":
-                    known = {n for n, _ in COMMANDS}
-                    extra = [n + " - " + d for n, d in all_commands()
-                        if n not in known]
-                    return HELP_TEXT + chr(10) + chr(10).join(extra)
-                if command in ("/settings", "/setup"):
-                    return ("Use " + command + " inside the interactive b3 "
-                            "terminal.\n" + self.config.describe())
-                if command in ("/upgrade", "/update"):
-                    from .updater import run_upgrade
-                    lines = []
-                    result = run_upgrade(print_fn=lines.append, restart=False)
-                    if result.get("status") == "updated":
-                        lines.append("Restart B3 (/exit, then b3) to use "
-                                     "the new version.")
-                    return "\n".join(lines)
-                if command == "/version":
-                    from .updater import version_text
-                    return version_text()
-                if command == "/remember":
-                    if not argument:
-                        return "Usage: /remember <text>"
-                    if not self.config.memory_enabled or self.memory is None:
-                        return "Memory is turned off. Turn it on in /settings."
-                    entry = self.memory.add(argument)
-                    self._refresh_system_context()
-                    return "✓ Remembered #" + str(entry.id) + ": " + entry.text
-                if command == "/memory":
-                    return self._memory_command(argument)
-                if command == "/skills":
-                    if not self.config.skills_enabled:
-                        return "Skills are turned off. Turn them on in /settings."
-                    if not self.skills:
-                        return "No skills found."
-                    lines = ["Available skills (/skill <name> to activate):"]
-                    for skill in self.skills:
-                        marker = " (active)" if skill is self.active_skill else ""
-                        lines.append("  " + skill.describe() + marker)
-                    return "\n".join(lines)
-                if command == "/skill":
-                    return self._skill_command(argument)
-                if command == "/learn":
-                    if not self.config.self_improve_enabled:
-                        return "Self-improvement is off. Turn it on in /settings."
-                    if not argument:
-                        return "Usage: /learn <what worked / failed / next time>"
-                    if self.memory is None:
-                        return "Memory is turned off, so lessons cannot be saved."
-                    entry = record_lesson(self.memory, argument)
-                    return "✓ Lesson saved #" + str(entry.id)
-                if command == "/lessons":
-                    if self.memory is None:
-                        return "Memory is turned off."
-                    lessons = list_lessons(self.memory)
-                    if not lessons:
-                        return "No lessons yet. Use /learn <text>."
-                    return "\n".join(entry.describe() for entry in lessons)
-                if command == "/improve":
-                    if not self.config.self_improve_enabled:
-                        return "Self-improvement is off. Turn it on in /settings."
-                    proposal = propose_improvement(
-                        session=self.session, memory=self.memory, skills=self.skills)
-                    text_out = proposal_text(proposal)
-                    if self.approve_action is None:
-                        return text_out + "\nNot saved (approval is required)."
-                    saved = apply_improvement(
-                        proposal, self.memory,
-                        approve_fn=lambda _text: self._approved(
-                            "save this self-improvement proposal"),
-                        user_skills_dir=self.user_skills_dir)
-                    if saved:
-                        self.skills = load_skills(user_dir=self.user_skills_dir)
-                        return (text_out + "\n✓ Saved to memory and as user skill "
-                                + proposal["skill_name"] + ".")
-                    return text_out + "\nNot saved."
-                if command == "/ping":
-                    if not self.config.has_api_key:
-                        return SETUP_TEXT
-                    try:
-                        return "✓ " + self.client.ping()
-                    except APIError as error:
-                        return "✗ Connection failed: " + str(error)
-                if command == "/time":
-                    return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-                if command == "/calc":
-                    if not argument:
-                        return "Usage: /calc 2+3*4"
-                    try:
-                        return str(calculate(argument))
-                    except Exception:
-                        return "Sorry, I could not calculate that. Example: /calc 2+3*4"
-                if command == "/sys":
-                    return system_info()
-                if command == "/platform":
-                    return describe_platform()
-                if command == "/read":
-                    if not argument:
-                        return "Usage: /read <file>"
-                    try:
-                        return read_text_file(argument)
-                    except (FileNotFoundError, OSError) as error:
-                        return "Error: " + str(error)
-                if command == "/run":
-                    if not argument:
-                        return "Usage: /run <command>"
-                    if not self._approved("run_command " + argument):
-                        return ("Refused: /run requires human approval, "
-                                "and approval was not given.")
-                    return run_command(argument)
-                if command == "/model":
-                    if argument:
-                        self.config.model = argument
-                        return "Model set to " + argument
-                    return "Current model: " + self.config.model
-                if command == "/config":
-                    return self.config.describe()
-                if command == "/usage":
-                    return self.session.usage_text()
-                if command == "/history":
-                    return self.session.history_text()
-                if command == "/clear":
-                    self.session.clear()
-                    self._refresh_system_context()
-                    return "Conversation cleared."
-                if command == "/save":
-                    target = self.session.save(argument or None)
-                    return "Session saved to " + str(target)
-                return "Unknown command: " + command + "\n" + HELP_TEXT
+                    return "Sorry, I could not calculate that. Example: /calc 2+3*4"
+            if command == "/sys":
+                return system_info()
+            if command == "/platform":
+                return describe_platform()
+            if command == "/read":
+                if not argument:
+                    return "Usage: /read <file>"
+                try:
+                    return read_text_file(argument)
+                except (FileNotFoundError, OSError) as error:
+                    return "Error: " + str(error)
+            if command == "/run":
+                if not argument:
+                    return "Usage: /run <command>"
+                if not self._approved("run_command " + argument):
+                    return ("Refused: /run requires human approval, "
+                            "and approval was not given.")
+                return run_command(argument)
+            if command == "/model":
+                if argument:
+                    self.config.model = argument
+                    return "Model set to " + argument
+                return "Current model: " + self.config.model
+            if command == "/config":
+                return self.config.describe()
+            if command == "/usage":
+                return self.session.usage_text()
+            if command == "/history":
+                return self.session.history_text()
+            if command == "/clear":
+                self.session.clear()
+                self._refresh_system_context()
+                return "Conversation cleared."
+            if command == "/save":
+                target = self.session.save(argument or None)
+                return "Session saved to " + str(target)
+            return "Unknown command: " + command + "\n" + HELP_TEXT
