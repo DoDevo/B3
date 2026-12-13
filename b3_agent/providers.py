@@ -21,7 +21,12 @@ from typing import Any, Callable, Dict, List, Optional
 from urllib.parse import urlparse
 
 from .auth import CredentialStore, connected_status
-from .platform_detect import data_dir, detect
+from .platform_detect import data_dir
+try:
+    from .platform_detect import detect
+except ImportError:
+    def detect():
+        return sys.platform
 
 AUTH_TYPES = ("api_key", "oauth_browser", "device_code", "local", "custom")
 
