@@ -155,7 +155,7 @@ class ShellSession:
                     if not data:
                         break
                     self._chunks.put(data.decode("utf-8", "replace"))
-        except OSError:
+        except (OSError, TypeError, ValueError):
             pass
         self._chunks.put(None)  # EOF sentinel
 
