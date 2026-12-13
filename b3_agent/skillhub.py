@@ -1,0 +1,578 @@
+"""Skill hub and learning-loop helpers for B3 (original implementation).
+
+A skill is a folder containing ``SKILL.md``: a small frontmatter block
+(``name``, ``description``, optional ``version``/``tags``) followed by
+Markdown instructions.  Supporting files may sit beside it.  Installed
+skills live under ``<data-dir>/skills/<name>/`` -- the same place
+``b3_agent.skills`` already reads user skills from -- so a hub install
+needs no extra wiring to be discovered.
+
+Trust model: nothing fetched from the network is written until it has
+been validated *and* explicitly approved (``approved=True`` or an
+``approve_fn`` that accepts the summary text).  Validation checks the
+frontmatter, size limits, symlinks and a short list of risky shell
+patterns, which are reported as warnings for the approver to judge.
+
+Bookkeeping is two JSON sidecars in the skills root: ``.hub.json``
+(where each skill came from) and ``.usage.json`` (how often it ran).
+Only the standard library is used; network and git access go through
+injectable callables so tests never touch the real network.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import tempfile
+import urllib.request
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+from urllib.parse import urlparse
+
+from .skills import user_skills_dir
+
+__all__ = [
+    "SkillHubError", "parse_frontmatter", "validate_skill_text",
+    "validate_skill_dir", "skills_root", "install_skill",
+    "list_installed", "list_available", "update_skill",
+    "remove_skill", "record_usage", "usage_stats",
+    "draft_skill_from_lesson", "format_installed",
+    "format_available", "format_stats",
+]
+
+NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
+MAX_SKILL_BYTES = 128 * 1024
+MAX_FILES = 200
+MAX_TOTAL_BYTES = 5 * 1024 * 1024
+REGISTRY_NAME = ".hub.json"
+USAGE_NAME = ".usage.json"
+
+# Patterns worth surfacing to whoever approves an install.  These are
+# warnings, not verdicts: a legitimate skill may mention them.
+_RISKY = [
+    (re.compile(r"\b(curl|wget)\b[^\n|]*\|\s*(sh|bash)\b"), "pipes a download into a shell"),
+    (re.compile(r"\brm\s+-[a-z]*r[a-z]*f\b"), "recursive force delete"),
+    (re.compile(r"\b(eval|exec)\s*\("), "dynamic code execution"),
+    (re.compile(r"\bchmod\s+777\b"), "world-writable permissions"),
+    (re.compile(r"(~|\$HOME)/\.(ssh|aws|gnupg)\b"), "touches credential folders"),
+    (re.compile(r"ignore (all )?(previous|prior) instructions", re.I), "tries to override instructions"),
+]
+
+
+class SkillHubError(ValueError):
+    """Raised when a skill cannot be validated, installed or removed."""
+
+
+def _now():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def skills_root(data_dir=None):
+    """Folder holding installed skills for a B3 data directory."""
+    if data_dir is None:
+        return Path(user_skills_dir())
+    return Path(data_dir) / "skills"
+
+
+def parse_frontmatter(text):
+    """Split ``---`` frontmatter from the body. Returns (meta, body).
+
+    Only flat ``key: value`` pairs are understood; ``tags`` may be a
+    comma list or ``[a, b]``.  Missing frontmatter gives ({}, text).
+    """
+    text = str(text).replace("\r\n", "\n")
+    if not text.startswith("---\n"):
+        return {}, text
+    end = text.find("\n---", 3)
+    if end == -1:
+        return {}, text
+    meta = {}
+    for line in text[4:end].splitlines():
+        if ":" not in line or line[:1].isspace():
+            continue
+        key, _, value = line.partition(":")
+        key = key.strip().lower()
+        value = value.strip().strip("\"'")
+        if key == "tags":
+            value = value.strip("[]")
+            meta[key] = [t.strip().strip("\"'") for t in value.split(",") if t.strip()]
+        elif key:
+            meta[key] = value
+    body = text[end + 4:].lstrip("\n")
+    return meta, body
+
+
+def _warnings(text):
+    return [label for pattern, label in _RISKY if pattern.search(text)]
+
+
+def validate_skill_text(text, expected_name=None):
+    """Validate SKILL.md text; return {name, description, version,
+    tags, body, warnings} or raise SkillHubError listing problems."""
+    if isinstance(text, bytes):
+        text = text.decode("utf-8", "strict")
+    problems = []
+    if len(text.encode("utf-8")) > MAX_SKILL_BYTES:
+        problems.append("SKILL.md is larger than %d bytes" % MAX_SKILL_BYTES)
+    meta, body = parse_frontmatter(text)
+    name = str(meta.get("name") or "").strip()
+    description = str(meta.get("description") or "").strip()
+    if not meta:
+        problems.append("missing --- frontmatter block")
+    if not NAME_RE.match(name):
+        problems.append("name must be lowercase letters, digits and hyphens")
+    if expected_name and name != expected_name:
+        problems.append("name %r does not match expected %r" % (name, expected_name))
+    if len(description) < 10:
+        problems.append("description needs at least 10 characters")
+    if len(description) > 300:
+        problems.append("description is longer than 300 characters")
+    if not body.strip():
+        problems.append("skill body is empty")
+    if problems:
+        raise SkillHubError("invalid skill: " + "; ".join(problems))
+    return {
+        "name": name,
+        "description": description,
+        "version": str(meta.get("version") or ""),
+        "tags": list(meta.get("tags") or []),
+        "body": body,
+        "warnings": _warnings(text),
+    }
+
+
+def _skill_files(folder):
+    files = []
+    for path in sorted(Path(folder).rglob("*")):
+        if ".git" in path.parts:
+            continue
+        if path.is_symlink():
+            raise SkillHubError("skill contains a symlink: %s" % path.name)
+        if path.is_file():
+            files.append(path)
+    return files
+
+
+def validate_skill_dir(folder, expected_name=None):
+    """Validate a skill folder on disk (SKILL.md plus support files)."""
+    folder = Path(folder)
+    skill_md = folder / "SKILL.md"
+    if not skill_md.is_file():
+        raise SkillHubError("no SKILL.md in %s" % folder)
+    files = _skill_files(folder)
+    if len(files) > MAX_FILES:
+        raise SkillHubError("skill has more than %d files" % MAX_FILES)
+    total = sum(p.stat().st_size for p in files)
+    if total > MAX_TOTAL_BYTES:
+        raise SkillHubError("skill files total more than %d bytes" % MAX_TOTAL_BYTES)
+    info = validate_skill_text(skill_md.read_text(encoding="utf-8"), expected_name)
+    info["files"] = [str(p.relative_to(folder)) for p in files]
+    return info
+
+
+def _read_json(path):
+    try:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _write_json(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp-" + uuid.uuid4().hex[:8])
+    tmp.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
+def _registry(root):
+    return _read_json(Path(root) / REGISTRY_NAME)
+
+
+def _require_approval(summary, approved, approve_fn):
+    if approved:
+        return
+    if approve_fn is not None and approve_fn(summary):
+        return
+    raise SkillHubError(
+        "approval required before writing this skill. " + summary)
+
+
+def _approval_note(info, source):
+    note = "Install '%s' from %s? Review its instructions first; " % (info["name"], source)
+    note += "skills guide the agent, so only approve sources you trust."
+    if info.get("warnings"):
+        note += " Warnings: " + ", ".join(info["warnings"]) + "."
+    return note
+
+
+def _default_fetch(url):
+    request = urllib.request.Request(url, headers={"User-Agent": "B3-skillhub"})
+    with urllib.request.urlopen(request, timeout=20) as response:
+        data = response.read(MAX_TOTAL_BYTES + 1)
+    if len(data) > MAX_TOTAL_BYTES:
+        raise SkillHubError("download is too large")
+    return data.decode("utf-8")
+
+
+def _default_git_clone(url, dest):
+    result = subprocess.run(
+        ["git", "clone", "--depth", "1", "--", url, str(dest)],
+        capture_output=True, text=True, timeout=120)
+    if result.returncode != 0:
+        raise SkillHubError("git clone failed: " + (result.stderr or "").strip()[-300:])
+
+
+def _classify(source):
+    source = str(source).strip()
+    if source.startswith("git@") or source.endswith(".git"):
+        return "git"
+    parsed = urlparse(source)
+    if parsed.scheme in ("http", "https"):
+        if parsed.path.lower().endswith(".md"):
+            return "raw"
+        if parsed.netloc in ("github.com", "www.github.com"):
+            return "git"
+    raise SkillHubError(
+        "unsupported skill source %r: use a git URL or a raw SKILL.md URL" % source)
+
+
+def _candidate_from_git(source, work, git_clone):
+    clone_dir = Path(work) / "clone"
+    (git_clone or _default_git_clone)(source, clone_dir)
+    found = [p for p in clone_dir.rglob("SKILL.md") if ".git" not in p.parts]
+    if not found:
+        raise SkillHubError("no SKILL.md found in %s" % source)
+    found.sort(key=lambda p: (len(p.parts), str(p)))
+    return found[0].parent
+
+
+def _place(candidate, root, name, force):
+    """Copy a validated candidate folder into root/<name> atomically."""
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    dest = root / name
+    if dest.exists() and not force:
+        raise SkillHubError("skill '%s' is already installed (use update)" % name)
+    stage = Path(tempfile.mkdtemp(prefix=".stage-", dir=str(root)))
+    backup = None
+    try:
+        for path in _skill_files(candidate):
+            target = stage / path.relative_to(candidate)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(path, target)
+        if dest.exists():
+            backup = root / (".old-" + uuid.uuid4().hex[:8])
+            dest.rename(backup)
+        try:
+            stage.rename(dest)
+        except OSError:
+            if backup is not None and not dest.exists():
+                backup.rename(dest)
+                backup = None
+            raise
+    finally:
+        if stage.exists():
+            shutil.rmtree(stage, ignore_errors=True)
+        if backup is not None and backup.exists():
+            shutil.rmtree(backup, ignore_errors=True)
+    return dest
+
+
+def _record_install(root, info, source, kind):
+    registry = _registry(root)
+    previous = registry.get(info["name"], {})
+    digest = hashlib.sha256(
+        (Path(root) / info["name"] / "SKILL.md").read_bytes()).hexdigest()
+    registry[info["name"]] = {
+        "source": source,
+        "kind": kind,
+        "version": info.get("version", ""),
+        "sha256": digest,
+        "installed_at": previous.get("installed_at") or _now(),
+        "updated_at": _now(),
+    }
+    _write_json(Path(root) / REGISTRY_NAME, registry)
+    return registry[info["name"]]
+
+
+def install_skill(source, data_dir=None, approved=False, approve_fn=None,
+                  fetch=None, git_clone=None, force=False, expected_name=None):
+    """Install one skill from a git URL or a raw SKILL.md URL.
+
+    Nothing is written until the skill validates and the caller
+    approves (``approved=True`` or ``approve_fn(note)`` returning
+    True).  Returns a dict describing the installed skill, including
+    the ``approval_note`` shown to the approver and any ``warnings``.
+    """
+    kind = _classify(source)
+    root = skills_root(data_dir)
+    with tempfile.TemporaryDirectory(prefix="b3-skill-") as work:
+        if kind == "raw":
+            text = (fetch or _default_fetch)(source)
+            candidate = Path(work) / "skill"
+            candidate.mkdir()
+            if isinstance(text, bytes):
+                text = text.decode("utf-8")
+            (candidate / "SKILL.md").write_text(str(text), encoding="utf-8")
+        else:
+            candidate = _candidate_from_git(source, work, git_clone)
+        info = validate_skill_dir(candidate, expected_name)
+        note = _approval_note(info, source)
+        _require_approval(note, approved, approve_fn)
+        dest = _place(candidate, root, info["name"], force)
+    record = _record_install(root, info, str(source), kind)
+    return {
+        "name": info["name"], "description": info["description"],
+        "version": info["version"], "tags": info["tags"],
+        "path": str(dest), "source": str(source), "kind": kind,
+        "warnings": info["warnings"], "approval_note": note,
+        "installed_at": record["installed_at"],
+        "updated_at": record["updated_at"],
+    }
+
+
+def list_installed(data_dir=None):
+    """Installed skills, merged with hub provenance and usage counts."""
+    root = skills_root(data_dir)
+    registry = _registry(root)
+    usage = _read_json(root / USAGE_NAME)
+    skills = []
+    if root.is_dir():
+        for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+            if folder.name.startswith(".") or not (folder / "SKILL.md").is_file():
+                continue
+            try:
+                info = validate_skill_dir(folder)
+            except (SkillHubError, OSError, UnicodeDecodeError) as exc:
+                skills.append({"name": folder.name, "path": str(folder),
+                               "error": str(exc)})
+                continue
+            entry = {
+                "name": info["name"], "description": info["description"],
+                "version": info["version"], "tags": info["tags"],
+                "path": str(folder), "warnings": info["warnings"],
+            }
+            entry.update(registry.get(info["name"], {}))
+            entry["usage"] = usage.get(info["name"], {"uses": 0})
+            skills.append(entry)
+    return sorted(skills, key=lambda s: s["name"])
+
+
+def list_available(catalog=None, data_dir=None, fetch=None):
+    """Skills offered by a catalog, flagged with ``installed``.
+
+    ``catalog`` is a list of dicts (name/description/source) or the
+    URL of a JSON list of such dicts.  With no catalog, returns [].
+    """
+    if catalog is None:
+        return []
+    if isinstance(catalog, str):
+        payload = (fetch or _default_fetch)(catalog)
+        if isinstance(payload, bytes):
+            payload = payload.decode("utf-8")
+        catalog = json.loads(payload)
+        if isinstance(catalog, dict):
+            catalog = catalog.get("skills", [])
+    installed = {s["name"] for s in list_installed(data_dir)}
+    available = []
+    for item in catalog:
+        if not isinstance(item, dict) or not item.get("name"):
+            continue
+        available.append({
+            "name": str(item["name"]),
+            "description": str(item.get("description") or ""),
+            "version": str(item.get("version") or ""),
+            "source": str(item.get("source") or item.get("url") or ""),
+            "installed": str(item["name"]) in installed,
+        })
+    return sorted(available, key=lambda s: s["name"])
+
+
+def update_skill(name=None, data_dir=None, approved=False, approve_fn=None,
+                 fetch=None, git_clone=None):
+    """Re-install one skill (or every hub skill) from its recorded source."""
+    root = skills_root(data_dir)
+    registry = _registry(root)
+    if name is not None:
+        record = registry.get(name)
+        if not record or not record.get("source") or record.get("kind") == "draft":
+            raise SkillHubError("skill '%s' has no hub source to update from" % name)
+        return install_skill(record["source"], data_dir=data_dir,
+                             approved=approved, approve_fn=approve_fn,
+                             fetch=fetch, git_clone=git_clone, force=True,
+                             expected_name=name)
+    results = []
+    for skill_name in sorted(registry):
+        try:
+            updated = update_skill(skill_name, data_dir=data_dir,
+                                   approved=approved, approve_fn=approve_fn,
+                                   fetch=fetch, git_clone=git_clone)
+            results.append({"name": skill_name, "ok": True, "skill": updated})
+        except Exception as exc:  # keep updating the rest
+            results.append({"name": skill_name, "ok": False, "error": str(exc)})
+    return results
+
+
+def remove_skill(name, data_dir=None, approved=False, approve_fn=None,
+                 purge_usage=False):
+    """Remove an installed skill after approval. Returns True."""
+    if not NAME_RE.match(str(name)):
+        raise SkillHubError("invalid skill name %r" % (name,))
+    root = skills_root(data_dir)
+    dest = root / name
+    if not (dest / "SKILL.md").is_file():
+        raise SkillHubError("skill '%s' is not installed" % name)
+    _require_approval("Remove installed skill '%s'?" % name, approved, approve_fn)
+    shutil.rmtree(dest)
+    registry = _registry(root)
+    if registry.pop(name, None) is not None:
+        _write_json(root / REGISTRY_NAME, registry)
+    if purge_usage:
+        usage = _read_json(root / USAGE_NAME)
+        if usage.pop(name, None) is not None:
+            _write_json(root / USAGE_NAME, usage)
+    return True
+
+
+def record_usage(name, success=None, data_dir=None, when=None):
+    """Count one use of a skill; ``success`` True/False/None (unknown)."""
+    if not NAME_RE.match(str(name)):
+        raise SkillHubError("invalid skill name %r" % (name,))
+    root = skills_root(data_dir)
+    usage = _read_json(root / USAGE_NAME)
+    entry = usage.setdefault(name, {"uses": 0, "successes": 0, "failures": 0})
+    entry["uses"] = int(entry.get("uses", 0)) + 1
+    if success is True:
+        entry["successes"] = int(entry.get("successes", 0)) + 1
+        entry["last_outcome"] = "success"
+    elif success is False:
+        entry["failures"] = int(entry.get("failures", 0)) + 1
+        entry["last_outcome"] = "failure"
+    entry["last_used"] = when or _now()
+    _write_json(root / USAGE_NAME, usage)
+    return dict(entry)
+
+
+def usage_stats(data_dir=None):
+    """Per-skill usage rows (installed skills included at zero),
+    most-used first, each with a success rate when outcomes are known."""
+    root = skills_root(data_dir)
+    usage = _read_json(root / USAGE_NAME)
+    names = {s["name"] for s in list_installed(data_dir)} | set(usage)
+    rows = []
+    for name in names:
+        entry = usage.get(name, {})
+        successes = int(entry.get("successes", 0))
+        failures = int(entry.get("failures", 0))
+        known = successes + failures
+        rows.append({
+            "name": name,
+            "uses": int(entry.get("uses", 0)),
+            "successes": successes,
+            "failures": failures,
+            "success_rate": round(successes / known, 3) if known else None,
+            "last_used": entry.get("last_used"),
+            "last_outcome": entry.get("last_outcome"),
+        })
+    return sorted(rows, key=lambda r: (-r["uses"], r["name"]))
+
+
+def _slug(text, fallback="learned-skill"):
+    words = [w for w in re.findall(r"[a-z0-9]+", str(text).lower())
+             if w not in {"the", "and", "for", "with", "when", "then", "this", "that"}]
+    slug = "-".join(words[:5]).strip("-")
+    return (slug or fallback)[:64].strip("-") or fallback
+
+
+def draft_skill_from_lesson(lesson, name=None, description=None, steps=None,
+                            data_dir=None, save=False, approved=False,
+                            approve_fn=None, force=False):
+    """Turn a lesson from experience into a draft skill.
+
+    Returns {name, description, body, text, approval_note, saved}.
+    The draft is only written when ``save=True`` *and* it is approved,
+    mirroring B3's rule that learned skills need the user's say-so.
+    """
+    lesson = str(lesson).strip()
+    if not lesson:
+        raise SkillHubError("a lesson is required to draft a skill")
+    skill_name = _slug(name) if name else _slug(lesson)
+    if not NAME_RE.match(skill_name):
+        raise SkillHubError("invalid skill name %r" % skill_name)
+    desc = (description or ("Learned workflow: " + lesson))[:300].strip()
+    if len(desc) < 10:
+        desc = (desc + " (learned from experience)")[:300]
+    step_lines = [str(s).strip() for s in (steps or []) if str(s).strip()]
+    if not step_lines:
+        step_lines = [
+            "Recall the lesson below before starting similar work.",
+            "Work in small steps and check each result before continuing.",
+            "Ask for approval before writing files or running commands.",
+            "Verify the outcome, then record what changed as a new lesson.",
+        ]
+    body_lines = ["# " + skill_name, "", "Lesson learned:", "", lesson, "",
+                  "## Steps", ""]
+    body_lines += ["%d. %s" % (i, s) for i, s in enumerate(step_lines, 1)]
+    body = "\n".join(body_lines) + "\n"
+    text = ("---\nname: %s\ndescription: %s\nversion: 0.1.0\n"
+            "tags: [learned]\n---\n\n%s" % (skill_name, desc, body))
+    info = validate_skill_text(text)
+    note = _approval_note(info, "a lesson from your own sessions")
+    draft = {"name": skill_name, "description": desc, "body": body,
+             "text": text, "approval_note": note, "saved": False}
+    if not save:
+        return draft
+    _require_approval(note, approved, approve_fn)
+    root = skills_root(data_dir)
+    with tempfile.TemporaryDirectory(prefix="b3-draft-") as work:
+        candidate = Path(work) / "skill"
+        candidate.mkdir()
+        (candidate / "SKILL.md").write_text(text, encoding="utf-8")
+        dest = _place(candidate, root, skill_name, force)
+    _record_install(root, info, "lesson-draft", "draft")
+    draft["saved"] = True
+    draft["path"] = str(dest)
+    return draft
+
+
+def format_installed(skills):
+    if not skills:
+        return "No skills installed yet."
+    lines = []
+    for skill in skills:
+        if skill.get("error"):
+            lines.append("- %s (broken: %s)" % (skill["name"], skill["error"]))
+            continue
+        version = " v" + skill["version"] if skill.get("version") else ""
+        uses = skill.get("usage", {}).get("uses", 0)
+        lines.append("- %s%s: %s (used %d time%s)"
+                     % (skill["name"], version, skill["description"],
+                        uses, "" if uses == 1 else "s"))
+    return "\n".join(lines)
+
+
+def format_available(skills):
+    if not skills:
+        return "No catalog skills available."
+    return "\n".join(
+        "- %s%s: %s" % (s["name"], " [installed]" if s.get("installed") else "",
+                         s["description"]) for s in skills)
+
+
+def format_stats(rows):
+    if not rows:
+        return "No skill usage recorded yet."
+    lines = []
+    for row in rows:
+        rate = ("%.0f%% success" % (row["success_rate"] * 100)
+                if row.get("success_rate") is not None else "no outcomes yet")
+        lines.append("- %s: %d uses, %s, last used %s"
+                     % (row["name"], row["uses"], rate,
+                        row.get("last_used") or "never"))
+    return "\n".join(lines)
