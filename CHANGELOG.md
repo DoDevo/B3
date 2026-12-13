@@ -2,6 +2,12 @@
 
 All notable changes to B3 are documented in this file. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and B3 uses semantic versioning.
 
+## 0.3.0 - 2026-12-13
+
+- Provider catalogue (40 entries), provider setup wizard, /providers, /connect, /disconnect, /models, fallback model, and /doctor.
+- Context compression, token budget, checkpoints and /undo, approval policies, toolsets, session and memory search, scheduler and B3 cron, profiles and personas, MCP client, subagent /delegate, opt-in plugins, optional Telegram gateway, backup, security audit, skill hub, context files, learning proposals, voice/browser tools, and web tools.
+- CLI subcommands: B3 setup, model, doctor, gateway, cron, backup, completion, import-hermes, update/upgrade; bare B3 opens chat with banner, status, slash suggestions, and B3 prompt.
+
 ## 0.2.0 - 2026-12-13
 
 B3 grows from a small terminal chat script into a professional terminal AI agent: a real package, device-aware installers for Windows, Linux, and Android Termux, a tool-calling work loop that asks before it acts, persistent memory, built-in skills, self-improvement lessons, and safe auto-upgrade. There is no demo or mock mode in the product - B3 always talks to a real API that you configure.
