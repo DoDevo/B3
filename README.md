@@ -31,7 +31,23 @@ required**. Default: OpenRouter free model `openrouter/free`
 OpenAI-compatible API base URL, key, and model works instead.**
 Python standard library only, zero dependencies.
 
-## Install (one time)
+## Install (one line)
+
+Linux / macOS / Termux:
+
+```bash
+git clone https://github.com/DoDevo/B3.git && cd B3 && bash install.sh && B3
+```
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/DoDevo/B3.git; cd B3; powershell -ExecutionPolicy Bypass -File .\install.ps1; B3
+```
+
+Docs: [Documentation](docs/README.md) · [Commands](docs/commands.md) · [Configuration](docs/configuration.md) · [Security](docs/security.md) · [Providers](docs/providers.md) · [Skills](docs/skills.md) · [MCP](docs/mcp.md) · [Plugins](docs/plugins.md)
+
+## Install (one time, step by step)
 
 ### Windows (PowerShell)
 
