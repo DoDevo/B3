@@ -1,0 +1,61 @@
+# B3 with Docker Compose (Linux / macOS, and the base file on Windows).
+#
+#   cp .env.example .env   # then put a real provider key in .env
+#   docker compose build
+#   docker compose run --rm b3 --check
+#   docker compose run --rm b3            # interactive agent
+#   docker compose run --rm b3 --ask "summarize this workspace"
+#
+# B3 is a terminal agent, not a daemon: there are no published ports
+# and no restart policy. If you run a long-lived B3 mode (for example
+# a gateway) as the command, add `restart: unless-stopped` in your own
+# override file and publish any port on 127.0.0.1 only.
+
+name: b3
+
+services:
+  b3:
+    build:
+      context: .
+      args:
+        B3_VERSION: "${B3_VERSION:-dev}"
+    image: "b3:${B3_VERSION:-dev}"
+    # Interactive terminal: `docker compose run` allocates the TTY.
+    stdin_open: true
+    tty: true
+    # Provider keys live in .env (see .env.example). The file is
+    # optional so `--help` / `--platform` work before it exists.
+    # Never commit .env; it is also never copied into the image.
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TERM: "${TERM:-xterm-256color}"
+      TZ: "${TZ:-UTC}"
+    volumes:
+      # Memory, sessions, and config survive container removal.
+      - b3-home:/home/b3
+      # Project files the agent may read and write. To work on a host
+      # checkout instead, replace this line in an override file with a
+      # bind mount, e.g. `- ./:/workspace` (mind file ownership: the
+      # container user is uid 10001).
+      - b3-workspace:/workspace
+    working_dir: /workspace
+    # The agent shell runs commands, so keep the container itself as
+    # small a target as possible: read-only root filesystem, no Linux
+    # capabilities, and no privilege escalation. Writable paths are
+    # the two volumes above plus /tmp.
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: "no"
+
+volumes:
+  b3-home:
+    name: b3-home
+  b3-workspace:
+    name: b3-workspace
