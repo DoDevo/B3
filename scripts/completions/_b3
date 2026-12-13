@@ -1,0 +1,46 @@
+#compdef B3 b3
+# B3 zsh completion. Original B3 script.
+# Put this file in a directory on your $fpath (keep the name _b3),
+# then restart zsh or run: autoload -Uz compinit && compinit
+
+_b3() {
+  local -a subcommands flags
+  subcommands=(
+    'setup:Run first-time setup'
+    'model:Show or change the model'
+    'doctor:Check the B3 installation'
+    'gateway:Manage the messaging gateway'
+    'cron:Manage scheduled jobs'
+    'update:Check for and apply updates'
+    'upgrade:Upgrade B3 to the latest version'
+    'help:Show help'
+    'version:Show the B3 version'
+  )
+  flags=(
+    '-h[Show help]' '--help[Show help]'
+    '--version[Show the B3 version]'
+    '--check[Check the installation and exit]'
+    '--platform[Show platform details and exit]'
+    '--continue[Continue the previous session]'
+    '--no-upgrade[Skip the automatic upgrade check]'
+    '--ask[Ask one question and exit]:question:'
+    '--model[Model to use]:model:'
+    '--base-url[API base URL]:url:'
+    '--temperature[Sampling temperature]:temperature:'
+    '--stream[Stream the reply]' '--no-stream[Do not stream the reply]'
+  )
+  if (( CURRENT == 2 )); then
+    _describe 'subcommand' subcommands
+    _arguments $flags
+    return
+  fi
+  case ${words[2]} in
+    gateway) _values 'gateway' setup start stop restart status --help ;;
+    cron) _values 'cron' list add remove delete run pause resume --help ;;
+    model) _values 'model' list show set --help ;;
+    setup|doctor|update|upgrade) _values 'option' --help ;;
+    *) _arguments $flags ;;
+  esac
+}
+
+_b3 "$@"
