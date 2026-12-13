@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 # B3 installer for Linux and Android Termux.
-# Detects the device first, installs Python/git if missing, creates a
-# `b3` launcher, and runs the self-check. No dependencies are installed:
-# B3 uses only the Python standard library.
+# Detects the device first, installs Python/git if missing, creates
+# `b3` and `B3` launchers on PATH, and runs the self-check.
+# After this, open a terminal and just type: b3
 set -e
 
 cd "$(dirname "$0")"
 B3_DIR="$(pwd)"
 
-# --- Detect device ---------------------------------------------------
 IS_TERMUX=0
 if [ -n "$TERMUX_VERSION" ] || [ -d /data/data/com.termux ] || \
    case "$PREFIX" in *com.termux*) true;; *) false;; esac; then
@@ -21,7 +20,6 @@ else
   echo "Detected device: Linux ($(uname -s) $(uname -m))"
 fi
 
-# --- Install Python and git if missing -------------------------------
 need_python=0
 command -v python3 >/dev/null 2>&1 || need_python=1
 need_git=0
@@ -48,7 +46,6 @@ fi
 
 echo "Python: $(python3 --version)"
 
-# --- Create the b3 launcher ------------------------------------------
 if [ "$IS_TERMUX" -eq 1 ]; then
   BIN_DIR="$PREFIX/bin"
 else
@@ -61,20 +58,20 @@ cat > "$BIN_DIR/b3" <<EOF
 exec python3 "$B3_DIR/b3.py" "\$@"
 EOF
 chmod +x "$BIN_DIR/b3"
-echo "Launcher installed: $BIN_DIR/b3"
+ln -sf "$BIN_DIR/b3" "$BIN_DIR/B3"
+echo "Launchers installed: $BIN_DIR/b3 and $BIN_DIR/B3"
 
 case ":$PATH:" in
   *":$BIN_DIR:"*) ;;
   *) echo "Note: add $BIN_DIR to your PATH to run 'b3' from anywhere." ;;
 esac
 
-# --- Verify ------------------------------------------------------------
 echo "Running B3 self-check..."
 python3 "$B3_DIR/b3.py" --check
 
 echo ""
-echo "B3 is installed. Next steps:"
-echo "  1. Get a free API key: https://openrouter.ai/keys"
-echo "     (or use any custom OpenAI-compatible API base URL)"
-echo "  2. Run: b3"
-echo "     First run asks for your API base URL, key, and model."
+echo "B3 is installed. Open a terminal and just type:"
+echo "  b3"
+echo "First run guides you through API setup inside the terminal."
+echo "B3 updates itself automatically on open when GitHub has"
+echo "something new; run 'b3 upgrade' to check immediately."
