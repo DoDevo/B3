@@ -304,9 +304,16 @@ def chat(config, continue_session=False, no_upgrade=False):
     agent = Agent(config=config, session=session, approve_action=approve)
     prompt = Prompt()
     print(banner(config, session=session, agent=agent))
+    try:
+        from .scheduler import Scheduler
+        due = Scheduler().due_summary()
+        if due:
+            print(due)
+    except Exception:
+        pass
     print()
     while True:
-        message = prompt.read_line("❯ ")
+        message = prompt.read_line("B3 ❯ ")
         if message is None:
             print("Bye!")
             return 0
@@ -345,6 +352,105 @@ def chat(config, continue_session=False, no_upgrade=False):
             agent.session.save()
         except OSError:
             pass
+
+
+def _provider_setup(config):
+    try:
+        from .providers import PROFILES, apply_profile
+    except Exception:
+        setup_wizard(config)
+        return 0
+    print("Choose a provider:")
+    for index, profile in enumerate(PROFILES, 1):
+        print(str(index) + ". " + profile.label + " (" + profile.auth_type + ")")
+    choice = input("Provider number or id: ").strip()
+    profile = None
+    for index, item in enumerate(PROFILES, 1):
+        if choice in (str(index), item.name):
+            profile = item
+            break
+    if profile is None:
+        print("Unknown provider.")
+        return 2
+    print(profile.notes)
+    if profile.auth_url:
+        print("Get access / connect: " + profile.auth_url)
+    key = ""
+    if profile.needs_key:
+        import getpass
+        key = getpass.getpass("Paste API key (hidden): ").strip()
+    model = input("Model [" + (profile.default_model or "") + "]: ").strip() or profile.default_model
+    apply_profile(config, profile, api_key=key, model=model)
+    config.save_env(".env")
+    print("Saved provider " + profile.label + " model " + config.model + ". Run B3 and /ping to verify.")
+    return 0
+
+
+def _subcommand(argv):
+    name = argv[0]
+    rest = argv[1:]
+    config = Config.from_env()
+    if name == "setup":
+        return _provider_setup(config)
+    if name == "doctor":
+        from .providers import doctor_report
+        print(doctor_report(config, ping="--ping" in rest))
+        return 0
+    if name == "model":
+        if rest:
+            config.model = rest[0]
+            config.save_env(".env")
+            print("Model set to " + config.model)
+            return 0
+        from .providers import list_models
+        models = list_models(config)
+        print(chr(10).join(models) if models else "No model list returned. Current model: " + config.model)
+        return 0
+    if name == "gateway":
+        from .gateway import GatewayConfigError, gateway_status, run_telegram_gateway
+        if rest and rest[0] == "status":
+            print(gateway_status())
+            return 0
+        try:
+            run_telegram_gateway(Agent(config=config))
+        except GatewayConfigError as exc:
+            print(str(exc))
+            return 2
+        return 0
+    if name in ("cron", "schedule"):
+        from .scheduler import Scheduler
+        scheduler = Scheduler()
+        action = rest[0] if rest else "list"
+        if action == "list":
+            print(scheduler.describe())
+        elif action == "add" and len(rest) >= 3:
+            print(scheduler.add(rest[1], " ".join(rest[2:])))
+        elif action in ("remove", "pause", "resume") and len(rest) >= 2:
+            print(getattr(scheduler, action)(rest[1]))
+        elif action == "run-due":
+            agent = Agent(config=config)
+            print(scheduler.run_due(lambda task: agent.handle(task)))
+        else:
+            print("Usage: B3 cron list|add <schedule> <task>|remove|pause|resume <id>|run-due")
+            return 2
+        return 0
+    if name in ("backup", "restore", "backup-inspect"):
+        from . import backup as backup_module
+        if name == "backup":
+            print("Warning: a backup may contain secrets. Keep it private.")
+            if input("Type yes to continue: ").strip().lower() != "yes":
+                return 2
+            func = getattr(backup_module, "create_backup", None) or getattr(backup_module, "backup", None)
+        elif name == "restore":
+            func = getattr(backup_module, "restore_backup", None) or getattr(backup_module, "restore", None)
+        else:
+            func = getattr(backup_module, "inspect_backup", None) or getattr(backup_module, "inspect", None)
+        if func is None:
+            print("Backup function unavailable.")
+            return 2
+        print(func(*rest))
+        return 0
+    return None
 
 
 def main(argv=None):
