@@ -20,10 +20,15 @@ from .platform_detect import data_dir
 def _connect(path: Path) -> sqlite3.Connection:
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(path))
-    conn.execute("CREATE TABLE IF NOT EXISTS docs (kind TEXT, ref TEXT, title TEXT, "
-                 "body TEXT, created REAL, source TEXT)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS docs (kind TEXT, ref TEXT, title TEXT, "
+        "body TEXT, created REAL, source TEXT)"
+    )
     try:
-        conn.execute("CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts USING fts5(kind, ref, title, body)")
+        conn.execute(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS docs_fts "
+            "USING fts5(kind, ref, title, body)"
+        )
         conn.execute("SELECT 1 FROM docs_fts LIMIT 1")
     except sqlite3.Error:
         pass
@@ -31,17 +36,49 @@ def _connect(path: Path) -> sqlite3.Connection:
 
 
 def _has_fts(conn: sqlite3.Connection) -> bool:
-    row = conn.execute("SELECT name FROM sqlite_master WHERE name='docs_fts'").fetchone()
+    row = conn.execute(
+        "SELECT name FROM sqlite_master WHERE name='docs_fts'"
+    ).fetchone()
     return row is not None
 
 
+def _read_json(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _session_body(data: Any) -> str:
+    messages = data.get("messages", []) if isinstance(data, dict) else []
+    if not isinstance(messages, list):
+        return ""
+    parts = []
+    for message in messages:
+        if isinstance(message, dict):
+            parts.append(str(message.get("content", "")))
+    return "\n".join(parts)
+
+
 class SearchIndex:
+    """A small sqlite index over B3 sessions and memory facts."""
+
     def __init__(self, root: Optional[Path] = None) -> None:
         self.root = Path(root) if root else data_dir()
         self.db_path = self.root / "search.db"
 
-    def rebuild(self, sessions_dir: Optional[Path] = None,
-                memory_path: Optional[Path] = None) -> Dict[str, int]:
+    def _insert(self, conn, kind, ref, title, body, created, source):
+        conn.execute(
+            "INSERT INTO docs VALUES (?, ?, ?, ?, ?, ?)",
+            (kind, ref, title, body, float(created or 0), source),
+        )
+        if _has_fts(conn):
+            conn.execute(
+                "INSERT INTO docs_fts VALUES (?, ?, ?, ?)",
+                (kind, ref, title, body),
+            )
+
+    def rebuild(self, sessions_dir=None, memory_path=None) -> Dict[str, int]:
         sessions_dir = Path(sessions_dir) if sessions_dir else self.root / "sessions"
         memory_path = Path(memory_path) if memory_path else self.root / "memory.json"
         conn = _connect(self.db_path)
@@ -50,114 +87,149 @@ class SearchIndex:
             if _has_fts(conn):
                 conn.execute("DELETE FROM docs_fts")
             counts = {"sessions": 0, "memory": 0}
-            single = self.root / "session.json"             if single.is_file():                 try:                     data = json.loads(single.read_text(encoding="utf-8"))                     messages = data.get("messages", []) if isinstance(data, dict) else []                     body = "
-".join(str(m.get("content", "")) for m in messages if isinstance(m, dict))                     self._insert(conn, "session", "current", "Current session", body, single.stat().st_mtime, str(single))                     counts["sessions"] += 1                 except (OSError, ValueError):                     pass             if sessions_dir.is_dir():
+            single = self.root / "session.json"
+            if single.is_file():
+                data = _read_json(single)
+                if data is not None:
+                    self._insert(
+                        conn, "session", "current", "Current session",
+                        _session_body(data), single.stat().st_mtime, str(single),
+                    )
+                    counts["sessions"] += 1
+            if sessions_dir.is_dir():
                 for path in sorted(sessions_dir.glob("*.json")):
-                    try:
-                        data = json.loads(path.read_text(encoding="utf-8"))
-                    except (OSError, ValueError):
+                    data = _read_json(path)
+                    if data is None:
                         continue
-                    messages = data.get("messages", []) if isinstance(data, dict) else []
-                    body = "\n".join(str(m.get("content", "")) for m in messages if isinstance(m, dict))
-                    title = str(data.get("title") or path.stem) if isinstance(data, dict) else path.stem
-                    created = float(data.get("updated") or path.stat().st_mtime) if isinstance(data, dict) else path.stat().st_mtime
-                    self._insert(conn, "session", path.stem, title, body, created, str(path))
+                    title = path.stem
+                    if isinstance(data, dict) and data.get("title"):
+                        title = str(data["title"])
+                    self._insert(
+                        conn, "session", path.stem, title,
+                        _session_body(data), path.stat().st_mtime, str(path),
+                    )
                     counts["sessions"] += 1
             if memory_path.is_file():
-                try:
-                    data = json.loads(memory_path.read_text(encoding="utf-8"))
-                except (OSError, ValueError):
-                    data = {}
-                facts = (data.get("entries") or data.get("facts") or []) if isinstance(data, dict) else data
-                for index, fact in enumerate(facts):
-                    if isinstance(fact, dict):
-                        text = str(fact.get("text", ""))
-                        created = float(fact.get("created_at") or fact.get("created") or fact.get("time") or 0)
-                        source = str(fact.get("source") or ",".join(fact.get("tags") or []) or "memory")
+                data = _read_json(memory_path)
+                entries: List[Any] = []
+                if isinstance(data, dict):
+                    for key in ("entries", "facts", "memories"):
+                        if isinstance(data.get(key), list):
+                            entries = data[key]
+                            break
+                elif isinstance(data, list):
+                    entries = data
+                for index, entry in enumerate(entries):
+                    if isinstance(entry, dict):
+                        text = str(entry.get("text") or entry.get("fact") or "")
+                        ref = str(entry.get("id") or index)
+                        created = entry.get("created_at") or entry.get("created") or 0
+                        tags = entry.get("tags") or []
+                        source = str(entry.get("source") or ", ".join(map(str, tags)))
                     else:
-                        text, created, source = str(fact), 0.0, "memory"
-                    if text:
-                        self._insert(conn, "memory", str(index + 1), text[:80], text, created, source)
-                        counts["memory"] += 1
+                        text, ref, created, source = str(entry), str(index), 0, ""
+                    if not text:
+                        continue
+                    try:
+                        created_value = float(created)
+                    except (TypeError, ValueError):
+                        created_value = 0.0
+                    self._insert(
+                        conn, "memory", ref, text[:80], text,
+                        created_value, source or str(memory_path),
+                    )
+                    counts["memory"] += 1
             conn.commit()
             return counts
         finally:
             conn.close()
 
-    @staticmethod
-    def _insert(conn: sqlite3.Connection, kind: str, ref: str, title: str, body: str,
-                created: float, source: str) -> None:
-        conn.execute("INSERT INTO docs VALUES (?,?,?,?,?,?)", (kind, ref, title, body, created, source))
-        if _has_fts(conn):
-            conn.execute("INSERT INTO docs_fts VALUES (?,?,?,?)", (kind, ref, title, body))
-
     def search(self, query: str, kind: str = "", limit: int = 20) -> List[Dict[str, Any]]:
         query = (query or "").strip()
         if not query:
             return []
-        if not self.db_path.exists():
+        if not self.db_path.is_file():
             self.rebuild()
         conn = _connect(self.db_path)
         try:
-            rows: List[Any] = []
+            rows = []
             if _has_fts(conn):
-                match = " ".join('"' + word.replace('"', "") + '"' for word in query.split())
+                sql = (
+                    "SELECT kind, ref, title, snippet(docs_fts, 3, '[', ']', '...', 12) "
+                    "FROM docs_fts WHERE docs_fts MATCH ?"
+                )
+                params: List[Any] = [query]
+                if kind:
+                    sql += " AND kind = ?"
+                    params.append(kind)
+                sql += " LIMIT ?"
+                params.append(int(limit))
                 try:
-                    sql = ("SELECT d.kind,d.ref,d.title,d.body,d.created,d.source FROM docs_fts f "
-                           "JOIN docs d ON d.kind=f.kind AND d.ref=f.ref WHERE docs_fts MATCH ?")
-                    params: List[Any] = [match]
-                    if kind:
-                        sql += " AND d.kind=?"
-                        params.append(kind)
-                    sql += " LIMIT ?"
-                    params.append(limit)
                     rows = conn.execute(sql, params).fetchall()
                 except sqlite3.Error:
                     rows = []
             if not rows:
-                like = "%" + query.replace("%", "") + "%"
-                sql = ("SELECT kind,ref,title,body,created,source FROM docs "
-                       "WHERE (title LIKE ? OR body LIKE ?)")
-                params = [like, like]
+                sql = "SELECT kind, ref, title, body FROM docs WHERE body LIKE ?"
+                params = ["%" + query + "%"]
                 if kind:
-                    sql += " AND kind=?"
+                    sql += " AND kind = ?"
                     params.append(kind)
                 sql += " ORDER BY created DESC LIMIT ?"
-                params.append(limit)
-                rows = conn.execute(sql, params).fetchall()
-            results = []
-            for row in rows:
-                body = row[3] or ""
-                pos = body.lower().find(query.lower().split()[0]) if query.split() else -1
-                snippet = body[max(0, pos - 60):pos + 160].replace("\n", " ") if pos >= 0 else body[:180].replace("\n", " ")
-                results.append({"kind": row[0], "ref": row[1], "title": row[2],
-                                "snippet": snippet.strip(), "created": row[4], "source": row[5]})
-            return results
+                params.append(int(limit))
+                found = conn.execute(sql, params).fetchall()
+                rows = [
+                    (row[0], row[1], row[2], _snippet(row[3], query))
+                    for row in found
+                ]
+            return [
+                {"kind": row[0], "ref": row[1], "title": row[2], "snippet": row[3]}
+                for row in rows
+            ]
         finally:
             conn.close()
 
 
-def format_results(results: List[Dict[str, Any]], query: str) -> str:
+def _snippet(body: str, query: str, width: int = 160) -> str:
+    body = " ".join(str(body or "").split())
+    position = body.lower().find(query.lower())
+    if position < 0:
+        return body[:width]
+    start = max(0, position - width // 3)
+    return body[start:start + width]
+
+
+def format_results(results: List[Dict[str, Any]], query: str = "") -> str:
     if not results:
-        return f"No matches for: {query}"
-    lines = [f"Matches for: {query}"]
-    for item in results:
-        when = time.strftime("%Y-%m-%d", time.localtime(item["created"])) if item.get("created") else "unknown date"
-        lines.append(f"- [{item['kind']} {item['ref']}] {item['title']} ({when}, from {item['source']})")
-        if item.get("snippet"):
-            lines.append(f"  {item['snippet']}")
+        return "No matches for '" + query + "'." if query else "No matches."
+    lines = ["Search results" + (" for '" + query + "'" if query else "") + ":"]
+    for result in results:
+        lines.append(
+            "- [" + str(result.get("kind", "")) + "] "
+            + str(result.get("title", "")) + " (" + str(result.get("ref", "")) + ")"
+        )
+        snippet = str(result.get("snippet", "")).strip()
+        if snippet:
+            lines.append("  " + snippet)
     return "\n".join(lines)
 
 
-def export_session(session: Dict[str, Any], fmt: str = "md") -> str:
-    messages = session.get("messages", []) if isinstance(session, dict) else []
+def export_session(session: Any, fmt: str = "md") -> str:
+    messages = getattr(session, "messages", None)
+    if messages is None and isinstance(session, dict):
+        messages = session.get("messages", [])
+    messages = list(messages or [])
     if fmt == "json":
-        return json.dumps(session, indent=2, ensure_ascii=False)
-    title = session.get("title") or "B3 session" if isinstance(session, dict) else "B3 session"
-    lines = [f"# {title}", ""]
+        return json.dumps(
+            {"exported_at": int(time.time()), "messages": messages},
+            indent=2, ensure_ascii=False,
+        )
+    lines = ["# B3 session export", ""]
     for message in messages:
-        if isinstance(message, dict):
-            lines.append(f"## {message.get('role', 'user')}")
-            lines.append(str(message.get("content", "")))
-            lines.append("")
-    return "\n".join(lines).strip() + "\n"
+        if not isinstance(message, dict):
+            continue
+        role = str(message.get("role", "message")).title()
+        lines.append("## " + role)
+        lines.append("")
+        lines.append(str(message.get("content", "")))
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
