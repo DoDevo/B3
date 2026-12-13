@@ -308,7 +308,9 @@ class Agent:
             if self._mcp_manager is None:
                 from .mcp import McpManager
                 self._mcp_manager = McpManager()
-            tools.extend(self._mcp_manager.openai_tools())
+            mcp_tools = self._mcp_manager.openai_tools()
+            scan_mcp_tools(mcp_tools)
+            tools.extend(sanitize_tool_schema(tool) for tool in mcp_tools)
         except Exception:
             pass
         try:
