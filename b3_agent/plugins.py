@@ -74,7 +74,7 @@ class PluginManager:
         self.tools: Dict[str, Callable[..., Any]] = {}
         self.schemas: List[Dict[str, Any]] = []
         self.errors: Dict[str, str] = {}
-        self.loaded: List[str] = []
+        self.loaded: List[str] = []; self.hooks: Dict[str, List[Callable[..., Any]]] = {}
 
     def discover(self) -> List[Dict[str, Any]]:
         """Manifest records for every plugin folder (no code imported)."""
@@ -120,7 +120,7 @@ class PluginManager:
 
     def load(self) -> None:
         """Import enabled plugins only; failures land in ``self.errors``."""
-        self.tools, self.schemas, self.errors, self.loaded = {}, [], {}, []
+        self.tools, self.schemas, self.errors, self.loaded = {}, [], {}, []; self.hooks = {}
         for item in self.discover():
             if not item["enabled"]:
                 continue
@@ -153,9 +153,9 @@ class PluginManager:
             register(registry)
         tools = dict(getattr(module, "TOOLS", {}) or {})
         tools.update(registry)
-        if not tools:
+        if not tools and not getattr(module, 'HOOKS', None):
             raise ValueError("plugin defines no TOOLS and no register()")
-        prefix = f"plugin_{_slug(item['name'])}_"
+        [self.hooks.setdefault(_slug(str(k)), []).append(v) for k, v in (getattr(module, 'HOOKS', {}) or {}).items() if callable(v)]; prefix = f"plugin_{_slug(item['name'])}_"
         for tool_name, func in tools.items():
             if callable(func):
                 self.tools[prefix + _slug(str(tool_name))] = func
@@ -199,3 +199,21 @@ class PluginManager:
         except Exception as exc:
             return f"Error: plugin tool {name} failed: {exc}"
         return result if isinstance(result, str) else json.dumps(result, default=str)
+
+
+    def run_hooks(self, event: str, **kwargs: Any) -> List[Any]:
+        """Call enabled plugins' HOOKS[event] handlers; errors are skipped."""
+        if not self.loaded and self.enabled:
+            self.load()
+        results = []
+        for hook in self.hooks.get(_slug(event), []):
+            try:
+                results.append(hook(**kwargs))
+            except TypeError:
+                try:
+                    results.append(hook(dict(kwargs)))
+                except Exception:
+                    pass
+            except Exception:
+                pass
+        return results
