@@ -47,6 +47,32 @@ git clone https://github.com/DoDevo/B3.git; cd B3; powershell -ExecutionPolicy B
 
 Docs: [Documentation](docs/ARCHITECTURE.md) · [Commands](docs/FAQ.md) · [Configuration](docs/INSTALL.md) · [Security](docs/SECURITY-GUIDE.md) · [Providers](docs/MIGRATION.md) · [Skills](docs/SKILLS.md) · [MCP](docs/MCP-PLUGINS.md) · [Plugins](docs/CATALOG.md)
 
+## Hermes parity audit
+
+B3 is original code. Hermes was used only as a read-only feature reference; no Hermes code, branding, or assets are copied. Status key: same = equivalent behavior, adapted = same job with B3 design, skipped = intentionally not included, with reason.
+
+| Area | Status | B3 implementation |
+| --- | --- | --- |
+| Terminal CLI, slash commands, sessions | adapted | cli.py, agent.py, advanced.py, session.py, session_store.py; B3/b3 entry points |
+| Renderer footer/status, themes, i18n | adapted | render.py status_line/footer/footer_hints in cli _deep_status; i18n.py translator, locales/ |
+| Providers, models, OAuth/auth, custom base URL | adapted | providers.py, auth.py, client.py; bring-your-own-key, OpenAI-compatible |
+| Approval gate, read/write checks, secret scan/redaction | same | approval.py ApprovalGate/check_read_path/propose_write, security.py scan_before_write/redact_secrets |
+| Untrusted tool output, injection warnings | same | security.py mark_untrusted/injection_warnings surfaced for external tools |
+| Terminal backends and shell session | adapted | backends.py routing, terminal_session.py ShellSession for local runs |
+| Profiles and personas | adapted | profiles.py, profile_dist.py export/import/inspect, /profile and /persona |
+| Skills bundles, taps, trust, quarantine | adapted | skill_curator.py create_bundle, pin_skill, run_curator, list_archived, restore_skill, list_taps, scan_installed, set_trust, quarantine_skill, release_quarantine, write_lockfile, verify_lockfile, audit_log |
+| Skill marketplace, duplicates, snapshots | adapted | marketplace_search, find_duplicates, consolidation_plan, snapshot_skill, rollback_skill; quarantined/archived/disabled skipped |
+| MCP stdio | same | mcp.py McpManager, tool schema scan/sanitize in agent.py |
+| MCP HTTP/SSE and OAuth | adapted | mcp_http.py transport_from_config for url entries; AuthRequired URL surfaced |
+| Plugins and catalog | adapted | plugin_sources.py discover_all, CapabilityGrants, PluginState; /plugins consent/grant/revoke/enable/disable, /catalog |
+| Speech and browser tools | adapted | speech.py, speech_local.py, browser_tool.py, browser_cdp.py TOOL_SPECS in agent.py |
+| Memory, context, compression, lessons | adapted | memory/context modules, /context, /learn, /proposals |
+| Gateway, dashboard, ACP, LSP | adapted | gateway status, dashboard/acp/lsp subcommands; no hosted gateway |
+| Evals, batch, usage, persistence | adapted | evals.py main, batch.py main, monitoring.py UsageStore.record, persistence.py StateDB |
+| Packaging and release | adapted | pyproject B3/b3 scripts, b3.plugins group, skills/locales/catalog data, flake.nix, installers |
+| Hosted subscription/portal | skipped | bring-your-own-key; no hosted billing |
+| Upstream branding and assets | skipped | B3 name, docs, and code are original |
+
 ## Install (one time, step by step)
 
 ### Windows (PowerShell)
