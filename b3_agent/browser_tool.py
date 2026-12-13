@@ -240,7 +240,7 @@ def _approval(action, url, cfg, approve, detail=""):
             return None
         return _err(f"browser action not approved: {action} {url}",
                     needs_approval=True, action=action, url=url)
-    if cfg.approval_policy.lower() in ("never", "auto", "allow", "always"):
+    if cfg.approval_policy.lower() in ("never", "auto", "allow", "preapproved"):
         return None
     return _err(
         f"browser action needs approval: {action} {url}; pass an approve "
