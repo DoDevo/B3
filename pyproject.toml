@@ -1,0 +1,31 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "b3-agent"
+version = "0.2.0"
+description = "B3 - a professional AI agent for Windows, Linux, and Android Termux terminals"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "Proprietary - see LICENSE" }
+authors = [
+    { name = "MD BIPLOB HOSSAIN" },
+]
+keywords = ["ai", "agent", "terminal", "openrouter", "termux"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Environment :: Console",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://github.com/DoDevo/B3"
+Repository = "https://github.com/DoDevo/B3"
+
+[project.scripts]
+b3 = "b3_agent.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["b3_agent*"]
