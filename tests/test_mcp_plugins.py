@@ -176,8 +176,8 @@ class McpStdioTests(unittest.TestCase):
                 client.call_tool("echo", {"text": "yo"},
                                  approve=lambda s, t, a: True),
                 "echo:yo")
-            client.close()
-        sent = created[0].stdin.getvalue()
+            sent = created[0].stdin.getvalue(); client.close()
+        pass  # sent captured before close
         self.assertIn('"method": "initialize"', sent)
         self.assertIn('"method": "notifications/initialized"', sent)
         self.assertIn("method not supported by B3", sent)
