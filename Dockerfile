@@ -67,7 +67,7 @@ VOLUME ["/home/b3", "/workspace"]
 # Import-only probe: `--check` also reports provider configuration,
 # which is not a container-health signal.
 HEALTHCHECK --interval=60s --timeout=10s --start-period=10s --retries=3 \
-  CMD python -c "import b3_agent" || exit 1
+  CMD ["python", "-c", "import b3_agent"]
 
 ENTRYPOINT ["b3"]
 CMD []
