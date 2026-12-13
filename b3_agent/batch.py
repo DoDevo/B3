@@ -233,15 +233,15 @@ def _run_one(args_tuple):
 def run_batch_concurrent(items, responder, out_path, checkpoint_path=None,
                          workers: int = 4, retry_failed: bool = False) -> dict:
     from concurrent.futures import ThreadPoolExecutor, as_completed
-            workers = max(1, int(workers))
-            out = Path(out_path)
-            out.parent.mkdir(parents=True, exist_ok=True)
-            ckpt = Checkpoint(checkpoint_path or str(out) + ".checkpoint.json", fingerprint(items))
-            skip = set(ckpt.completed) | _done_ids_from_output(out)
-            if not retry_failed:
-                skip = skip | set(ckpt.failed)
-            todo = [item for item in items if item.id not in skip]
-            summary = {"total": len(items), "skipped": len(items) - len(todo), "ok": 0, "failed": 0}
+        workers = max(1, int(workers))
+        out = Path(out_path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        ckpt = Checkpoint(checkpoint_path or str(out) + ".checkpoint.json", fingerprint(items))
+        skip = set(ckpt.completed) | _done_ids_from_output(out)
+        if not retry_failed:
+            skip = skip | set(ckpt.failed)
+        todo = [item for item in items if item.id not in skip]
+        summary = {"total": len(items), "skipped": len(items) - len(todo), "ok": 0, "failed": 0}
             with out.open("a", encoding="utf-8") as sink:
                 with ThreadPoolExecutor(workers) as pool:
                     futures = [pool.submit(_run_one, (item, responder)) for item in todo]
