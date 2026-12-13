@@ -108,7 +108,7 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                         text = str(item)
                         if not arg or arg.lower() in text.lower():
                             lines.append(text)
-        except Exception as error:
+                except Exception as error:
                         lines.append("Catalog discovery unavailable: " + str(error))
                     for skill in getattr(agent, "skills", []):
                         if not arg or arg.lower() in skill.name.lower():
