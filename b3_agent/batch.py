@@ -232,7 +232,7 @@ def _run_one(args_tuple):
 
 def run_batch_concurrent(items, responder, out_path, checkpoint_path=None,
                          workers: int = 4, retry_failed: bool = False) -> dict:
-    from concurrent.futures import ThreadPoolExecutor, as_completed
+        from concurrent.futures import ThreadPoolExecutor, as_completed
         workers = max(1, int(workers))
         out = Path(out_path)
         out.parent.mkdir(parents=True, exist_ok=True)
