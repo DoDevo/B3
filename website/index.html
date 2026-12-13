@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>B3 — an AI agent for your terminal</title>
+<meta name="description" content="B3 is an open-source AI agent for Windows, Linux and Termux terminals. Install it, type B3, and ask. English and Bangla interface strings included.">
+<style>
+  :root {
+    --ink: #14213d;
+    --paper: #f7f3ea;
+    --accent: #e4572e;
+    --accent-soft: #f6c453;
+    --card: #ffffff;
+    --muted: #5b6472;
+    --line: #e3dccb;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
+    background: var(--paper);
+    color: var(--ink);
+    line-height: 1.6;
+  }
+  a { color: var(--accent); }
+  .wrap { max-width: 1020px; margin: 0 auto; padding: 0 20px; }
+  header {
+    border-bottom: 3px solid var(--ink);
+    background: var(--paper);
+  }
+  .bar {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 14px 0; gap: 16px; flex-wrap: wrap;
+  }
+  .logo {
+    font-size: 1.7rem; font-weight: 800; letter-spacing: -0.03em;
+    color: var(--ink); text-decoration: none;
+  }
+  .logo span { color: var(--accent); }
+  nav a {
+    color: var(--ink); text-decoration: none; margin-left: 18px;
+    font-weight: 600;
+  }
+  nav a:hover { color: var(--accent); }
+  .hero { padding: 72px 0 48px; }
+  .kicker {
+    display: inline-block; background: var(--accent-soft);
+    border: 2px solid var(--ink); border-radius: 999px;
+    padding: 2px 14px; font-weight: 700; font-size: 0.85rem;
+  }
+  h1 {
+    font-size: clamp(2.4rem, 6vw, 4.2rem);
+    line-height: 1.05; letter-spacing: -0.03em; margin: 18px 0 14px;
+  }
+  h1 em { color: var(--accent); font-style: normal; }
+  .lede { font-size: 1.2rem; color: var(--muted); max-width: 42rem; }
+  .buttons { margin: 28px 0 8px; display: flex; gap: 14px; flex-wrap: wrap; }
+  .btn {
+    display: inline-block; padding: 12px 22px; border-radius: 10px;
+    border: 2px solid var(--ink); font-weight: 700; text-decoration: none;
+  }
+  .btn.primary { background: var(--accent); color: #fff; }
+  .btn.ghost { background: var(--card); color: var(--ink); }
+  .terminal {
+    background: var(--ink); color: #e8ecf4; border-radius: 14px;
+    padding: 22px 24px; margin: 36px 0 8px; overflow-x: auto;
+    font-family: Consolas, "Courier New", monospace; font-size: 0.98rem;
+    box-shadow: 8px 8px 0 var(--accent-soft);
+  }
+  .terminal .prompt { color: var(--accent-soft); }
+  .terminal .dim { color: #9aa7c2; }
+  section { padding: 44px 0 8px; }
+  h2 { font-size: 1.9rem; letter-spacing: -0.02em; margin-bottom: 8px; }
+  .grid {
+    display: grid; gap: 18px; margin-top: 22px;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  }
+  .card {
+    background: var(--card); border: 2px solid var(--line);
+    border-radius: 14px; padding: 20px;
+  }
+  .card h3 { margin: 0 0 8px; font-size: 1.1rem; }
+  .card p { margin: 0; color: var(--muted); }
+  .install {
+    background: var(--card); border: 2px solid var(--line);
+    border-radius: 14px; padding: 8px 24px 20px; margin-top: 22px;
+  }
+  .install code {
+    background: var(--paper); border: 1px solid var(--line);
+    border-radius: 6px; padding: 1px 7px;
+    font-family: Consolas, "Courier New", monospace;
+  }
+  .install pre {
+    background: var(--ink); color: #e8ecf4; border-radius: 10px;
+    padding: 16px 18px; overflow-x: auto;
+    font-family: Consolas, "Courier New", monospace;
+  }
+  footer {
+    margin-top: 64px; border-top: 3px solid var(--ink);
+    padding: 26px 0 40px; color: var(--muted);
+  }
+  footer a { margin-right: 16px; }
+</style>
+</head>
+<body>
+<header>
+  <div class="wrap bar">
+    <a class="logo" href="https://github.com/DoDevo/B3">B<span>3</span></a>
+    <nav aria-label="Main">
+      <a href="https://github.com/DoDevo/B3">Repository</a>
+      <a href="https://github.com/DoDevo/B3/tree/main/docs">Docs</a>
+      <a href="https://github.com/DoDevo/B3/blob/main/docs/INSTALL.md">Install</a>
+      <a href="https://github.com/DoDevo/B3/blob/main/docs/CATALOG.md">Catalogs &amp; locales</a>
+    </nav>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hero">
+    <span class="kicker">Windows · Linux · Termux</span>
+    <h1>Just type <em>B3</em>.<br>Then ask for what you need.</h1>
+    <p class="lede">B3 is an open-source AI agent that lives in your
+    terminal. It can work with your files, run commands with your
+    approval, remember context between sessions, and speak English or
+    Bangla (বাংলা) in its interface.</p>
+    <div class="buttons">
+      <a class="btn primary" href="https://github.com/DoDevo/B3/blob/main/docs/INSTALL.md">Install B3</a>
+      <a class="btn ghost" href="https://github.com/DoDevo/B3">View the source</a>
+      <a class="btn ghost" href="https://github.com/DoDevo/B3/tree/main/docs">Read the docs</a>
+    </div>
+    <div class="terminal" role="img" aria-label="Example B3 terminal session">
+      <div><span class="prompt">$</span> B3</div>
+      <div class="dim">B3 is ready. Type a request, or /help for commands.</div>
+      <div><span class="prompt">&gt;</span> tidy my Downloads folder and summarise what moved</div>
+      <div class="dim">B3 প্রস্তুত — set B3_LOCALE=bn for a Bangla interface.</div>
+    </div>
+  </div>
+
+  <section aria-labelledby="features">
+    <h2 id="features">What B3 brings</h2>
+    <div class="grid">
+      <article class="card">
+        <h3>Terminal first</h3>
+        <p>One command on Windows, Linux or Termux on Android. No heavy
+        desktop app, no browser tab to keep open.</p>
+      </article>
+      <article class="card">
+        <h3>Skills</h3>
+        <p>Coding, research, file organisation and terminal help ship as
+        built-in skills, listed in a plain JSON catalog anyone can extend.</p>
+      </article>
+      <article class="card">
+        <h3>Capability packs</h3>
+        <p>Scheduling, messaging, a web browser, voice, MCP tools and
+        document search are catalogued as built-in plugins.</p>
+      </article>
+      <article class="card">
+        <h3>English &amp; Bangla</h3>
+        <p>Interface strings live in editable locale files with graceful
+        fallback, so a partial translation never breaks the UI.</p>
+      </article>
+    </div>
+  </section>
+
+  <section aria-labelledby="install">
+    <h2 id="install">Install in a minute</h2>
+    <div class="install">
+      <p><strong>Linux / Termux</strong></p>
+      <pre>curl -fsSL https://raw.githubusercontent.com/DoDevo/B3/main/install.sh | bash
+B3</pre>
+      <p><strong>Windows (PowerShell)</strong></p>
+      <pre>irm https://raw.githubusercontent.com/DoDevo/B3/main/install.ps1 | iex
+B3</pre>
+      <p>Prefer to look before you run? Read the
+      <a href="https://github.com/DoDevo/B3/blob/main/docs/INSTALL.md">install guide</a>
+      for manual steps, prerequisites and uninstall notes.</p>
+    </div>
+  </section>
+
+  <section aria-labelledby="explore">
+    <h2 id="explore">Explore the project</h2>
+    <div class="grid">
+      <article class="card">
+        <h3><a href="https://github.com/DoDevo/B3/tree/main/docs">Documentation</a></h3>
+        <p>Guides for installing, configuring and using B3 day to day.</p>
+      </article>
+      <article class="card">
+        <h3><a href="https://github.com/DoDevo/B3/blob/main/catalog/skills.json">Skill catalog</a></h3>
+        <p>The built-in skills, in the catalog format described in the docs.</p>
+      </article>
+      <article class="card">
+        <h3><a href="https://github.com/DoDevo/B3/blob/main/catalog/plugins.json">Plugin catalog</a></h3>
+        <p>Capability packs shipped with B3 and how third parties can list theirs.</p>
+      </article>
+      <article class="card">
+        <h3><a href="https://github.com/DoDevo/B3/tree/main/locales">Locales</a></h3>
+        <p>English and Bangla string tables — translations are welcome.</p>
+      </article>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>B3 is open source. Built in the open at
+    <a href="https://github.com/DoDevo/B3">github.com/DoDevo/B3</a>.</p>
+    <p>
+      <a href="https://github.com/DoDevo/B3">Repository</a>
+      <a href="https://github.com/DoDevo/B3/tree/main/docs">Docs</a>
+      <a href="https://github.com/DoDevo/B3/blob/main/docs/INSTALL.md">Install</a>
+      <a href="https://github.com/DoDevo/B3/issues">Issues</a>
+    </p>
+  </div>
+</footer>
+</body>
+</html>
