@@ -597,8 +597,8 @@ class Agent:
                 return "Rolled back skill " + name + " to its previous version."
             return "No previous version found for skill " + name
             action = parts[0].lower()
-            if action in {"bundle", "pin", "curate", "archived", "restore", "tap", "scan", "trust", "quarantine", "release", "lock", "verify", "audit", "market", "duplicates", "consolidate", "snapshot", "rollback"}:
-                return self._skill_curator_command(action, parts[1].strip() if len(parts) > 1 else "")
+        if action in {"bundle", "pin", "curate", "archived", "restore", "tap", "scan", "trust", "quarantine", "release", "lock", "verify", "audit", "market", "duplicates", "consolidate", "snapshot", "rollback"}:
+            return self._skill_curator_command(action, parts[1].strip() if len(parts) > 1 else "")
             skill = find_skill(argument, self.skills)
         if skill is None:
             names = ", ".join(s.name for s in self.skills)
@@ -612,30 +612,30 @@ class Agent:
         from . import skill_curator
         names = {a: [a + "_skill", a] for a in ("pin", "restore", "tap", "scan", "trust", "quarantine", "release", "lock", "verify", "audit", "snapshot", "rollback")}
         names.update({"bundle": ["create_bundle", "bundle_skills"], "curate": ["curate", "run_curator"], "archived": ["list_archived"], "market": ["market_report"], "duplicates": ["find_duplicates"], "consolidate": ["consolidate_duplicates"]})
-            for name in names.get(action, []):
-                func = getattr(skill_curator, name, None)
-                if not callable(func):
-                    continue
-                params = list(inspect.signature(func).parameters)
-                args = rest.split()
-                kwargs = {}
-                if "root" in params:
-                    kwargs["root"] = self.user_skills_dir
-                if "user_dir" in params:
-                    kwargs["user_dir"] = self.user_skills_dir
-                positional = [p for p in params if p not in kwargs]
-                values = args[:len(positional)]
-                if action == "bundle" and len(positional) >= 2 and len(args) >= 2:
-                    values = [args[0], args[1:]]
-                try:
-                    result = func(*values, **kwargs)
-                except TypeError:
-                    result = func(rest, **kwargs) if rest else func(**kwargs)
-                self.skills = [s for s in load_skills(user_dir=self.user_skills_dir) if _skill_visible(s)]
-                if isinstance(result, (list, tuple)):
-                    return chr(10).join(str(item) for item in result) or ("No " + action + " results.")
-                return str(result) if result is not None else ("Skill " + action + " done.")
-            return "Skill curator action not available: " + action
+        for name in names.get(action, []):
+            func = getattr(skill_curator, name, None)
+            if not callable(func):
+                continue
+            params = list(inspect.signature(func).parameters)
+            args = rest.split()
+            kwargs = {}
+            if "root" in params:
+                kwargs["root"] = self.user_skills_dir
+            if "user_dir" in params:
+                kwargs["user_dir"] = self.user_skills_dir
+            positional = [p for p in params if p not in kwargs]
+            values = args[:len(positional)]
+            if action == "bundle" and len(positional) >= 2 and len(args) >= 2:
+                values = [args[0], args[1:]]
+            try:
+                result = func(*values, **kwargs)
+            except TypeError:
+                result = func(rest, **kwargs) if rest else func(**kwargs)
+            self.skills = [s for s in load_skills(user_dir=self.user_skills_dir) if _skill_visible(s)]
+            if isinstance(result, (list, tuple)):
+                return chr(10).join(str(item) for item in result) or ("No " + action + " results.")
+            return str(result) if result is not None else ("Skill " + action + " done.")
+        return "Skill curator action not available: " + action
 
     def _command(self, text):
             parts = text.split(maxsplit=1)
