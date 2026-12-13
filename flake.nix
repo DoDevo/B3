@@ -119,5 +119,56 @@
         in
         pkgs.nixpkgs-fmt
       );
+
+      # `pkgs.b3` for consumers who prefer an overlay over a flake input
+      # reference. The package itself is defined once, above.
+      overlays.default = final: _prev: {
+        b3 = self.packages.${final.system}.default;
+      };
+
+      # NixOS:  imports = [ inputs.b3.nixosModules.default ];
+      #         programs.b3.enable = true;
+      # B3 is an interactive CLI, not a daemon, so the module only
+      # installs the package system-wide. Provider keys stay in the
+      # user's environment / ~/.config, never in the Nix store.
+      nixosModules.default =
+        { config, lib, pkgs, ... }:
+        let
+          cfg = config.programs.b3;
+        in
+        {
+          options.programs.b3 = {
+            enable = lib.mkEnableOption "B3 AI agent";
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = self.packages.${pkgs.system}.default;
+              description = "The B3 package to install.";
+            };
+          };
+          config = lib.mkIf cfg.enable {
+            environment.systemPackages = [ cfg.package ];
+          };
+        };
+
+      # home-manager: imports = [ inputs.b3.homeManagerModules.default ];
+      #               programs.b3.enable = true;
+      homeManagerModules.default =
+        { config, lib, pkgs, ... }:
+        let
+          cfg = config.programs.b3;
+        in
+        {
+          options.programs.b3 = {
+            enable = lib.mkEnableOption "B3 AI agent";
+            package = lib.mkOption {
+              type = lib.types.package;
+              default = self.packages.${pkgs.system}.default;
+              description = "The B3 package to install.";
+            };
+          };
+          config = lib.mkIf cfg.enable {
+            home.packages = [ cfg.package ];
+          };
+        };
     };
 }
