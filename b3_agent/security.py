@@ -266,7 +266,7 @@ _RISK_RULES: list[tuple[RiskLevel, re.Pattern[str], str]] = [
     (RiskLevel.MEDIUM, re.compile(r"\b(systemctl|service|sc\.exe|net\s+(?:start|stop))\b"), "controls a system service"),
     (RiskLevel.MEDIUM, re.compile(r"\bdocker\s+(?:run|rm|rmi|stop|kill|system\s+prune)\b"), "changes containers or images"),
     (RiskLevel.MEDIUM, re.compile(r"^\s*(?:printenv|env|set)\s*$"), "may print environment secrets"),
-    (RiskLevel.MEDIUM, re.compile(r"\b(python3?|py|node|perl|ruby)\s+(?!-\w*version|-\w*h)"), "runs a script or interpreter"),
+    (RiskLevel.MEDIUM, re.compile(r"\b(python3?|py|node|perl|ruby)\s+(?!--version\b|-V\b|-v\b|--help\b|-h\b)"), "runs a script or interpreter"),
 ]
 
 _CREDENTIAL_PATH = re.compile(
