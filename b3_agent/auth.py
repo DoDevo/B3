@@ -83,6 +83,9 @@ def _post_form(url: str, params: Dict[str, str],
     request.add_header("Accept", "application/json")
     open_fn = opener or urllib.request.urlopen
     try:
+        if opener is not None:
+            result = opener(url, params)
+            return result if isinstance(result, dict) else json.loads(result)
         with open_fn(request, timeout=timeout) as response:
             return json.loads(response.read().decode("utf-8"))
     except urllib.error.HTTPError as exc:
