@@ -208,7 +208,7 @@ class ApprovalGate:
                  data_dir: str | Path | None = None,
                  audit_path: str | Path | None = None):
         self.session = session_rules or SessionRules()
-        self.allowlist = tuple(allowlist)
+        self.allowlist = tuple(allowlist or ())
         self.audit = audit
         self._data_dir = data_dir
         self._audit_path = audit_path
