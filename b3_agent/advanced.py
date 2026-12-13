@@ -107,9 +107,9 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                     for item in discover_all():
                         text = str(item)
                         if not arg or arg.lower() in text.lower():
-                            lines.append(text)
-        except Exception as error:
-                        lines.append("Catalog discovery unavailable: " + str(error))
+                                lines.append(text)
+                    except Exception as error:
+                            lines.append("Catalog discovery unavailable: " + str(error))
                     for skill in getattr(agent, "skills", []):
                         if not arg or arg.lower() in skill.name.lower():
                             lines.append("skill: " + skill.name + " - " + skill.description)
@@ -123,9 +123,9 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                         try:
                             from .backends import make_backend
         
-                            agent.backend = make_backend(agent.config, approve=getattr(agent, "approve_action", None))
-        except Exception as error:
-                            return "Backend set to " + agent.config.backend + " but unavailable: " + str(error)
+                                agent.backend = make_backend(agent.config, approve=getattr(agent, "approve_action", None))
+                        except Exception as error:
+                                return "Backend set to " + agent.config.backend + " but unavailable: " + str(error)
                     return "Backend: " + str(getattr(agent.config, "backend", "local")) + " (local/docker/ssh/modal/daytona/vercel/custom)"
                 if command == "/lang":
                     if arg:
