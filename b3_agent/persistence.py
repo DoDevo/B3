@@ -320,3 +320,52 @@ class StateDB:
     def kv_get(self, key: str, default: Any = None) -> Any:
         row = self._db.execute("SELECT value FROM kv WHERE key=?", (key,)).fetchone()
         return json.loads(row["value"]) if row else default
+
+
+# -- audit additions: integrity, backup, stats, truncate, metadata --
+def db_integrity(db: StateDB) -> str:
+    row = db._db.execute("PRAGMA integrity_check").fetchone()
+    return row[0] if row else "unknown"
+
+
+def db_stats(db: StateDB) -> dict:
+    counts = {}
+    for table in ("sessions", "messages", "session_rules", "kv"):
+        counts[table] = db._db.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0]
+    counts["roots"] = db._db.execute("SELECT COUNT(*) FROM sessions WHERE parent_id IS NULL").fetchone()[0]
+    counts["integrity"] = db_integrity(db)
+    return counts
+
+
+def backup_db(db: StateDB, dest) -> Path:
+    out = Path(dest)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    target = sqlite3.connect(str(out))
+    try:
+        db._db.backup(target)
+    finally:
+        target.close()
+    return out
+
+
+def truncate_messages(db: StateDB, session_id: str, keep_last: int) -> int:
+    sid = validate_session_id(session_id)
+    keep = max(0, int(keep_last))
+    cur = db._db.execute("DELETE FROM messages WHERE session_id=? AND seq NOT IN (SELECT seq FROM messages WHERE session_id=? ORDER BY seq DESC LIMIT ?)", (sid, sid, keep))
+    db._db.commit()
+    return cur.rowcount
+
+
+def update_session_metadata(db: StateDB, session_id: str, patch: dict) -> dict:
+    session = db.get_session(session_id)
+    if session is None:
+        raise KeyError(session_id)
+    merged = {**session["metadata"], **(patch or {})}
+    db._db.execute("UPDATE sessions SET metadata=?, updated_at=? WHERE id=?", (json.dumps(merged), time.time(), session["id"]))
+    db._db.commit()
+    return merged
+
+
+def vacuum_db(db: StateDB) -> None:
+    db._db.commit()
+    db._db.execute("VACUUM")
