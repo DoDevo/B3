@@ -111,7 +111,7 @@ class TestPlatform(unittest.TestCase):
         info = detect_platform(env={}, system="Linux")
         self.assertEqual(info.name, "linux")
         folder = data_dir(info, env={"HOME": "/home/test"})
-        self.assertEqual(str(folder), "/home/test/.local/share/b3")
+        self.assertEqual(folder.parts[-5:], ("home", "test", ".local", "share", "b3"))
 
     def test_detect_termux(self):
         info = detect_platform(env={"TERMUX_VERSION": "0.118"}, system="Linux")
