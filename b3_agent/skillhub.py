@@ -576,3 +576,155 @@ def format_stats(rows):
                      % (row["name"], row["uses"], rate,
                         row.get("last_used") or "never"))
     return "\n".join(lines)
+
+
+# Wider hub coverage: search, inspect, update checks, toggles,
+# local/zip installs and export.  Same approval rules apply.
+
+def search_available(query, catalog=None, data_dir=None, fetch=None):
+    """Catalog entries whose name or description matches query."""
+    needle = str(query).strip().lower()
+    rows = list_available(catalog, data_dir=data_dir, fetch=fetch)
+    if not needle:
+        return rows
+    return [r for r in rows if needle in r["name"].lower()
+            or needle in r["description"].lower()]
+
+
+def inspect_skill(name, data_dir=None):
+    """Full detail for one installed skill, body and files included."""
+    if not NAME_RE.match(str(name)):
+        raise SkillHubError("invalid skill name %r" % (name,))
+    root = skills_root(data_dir)
+    folder = root / name
+    if not (folder / "SKILL.md").is_file():
+        raise SkillHubError("skill '%s' is not installed" % name)
+    info = validate_skill_dir(folder)
+    info["path"] = str(folder)
+    info.update(_registry(root).get(name, {}))
+    info["usage"] = _read_json(root / USAGE_NAME).get(name, {"uses": 0})
+    info.setdefault("enabled", True)
+    return info
+
+
+def set_enabled(name, enabled, data_dir=None):
+    """Enable/disable an installed skill without deleting it."""
+    inspect_skill(name, data_dir=data_dir)
+    root = skills_root(data_dir)
+    registry = _registry(root)
+    record = registry.setdefault(name, {"source": "", "kind": "local"})
+    record["enabled"] = bool(enabled)
+    _write_json(root / REGISTRY_NAME, registry)
+    return bool(enabled)
+
+
+def is_enabled(name, data_dir=None):
+    record = _registry(skills_root(data_dir)).get(name, {})
+    return bool(record.get("enabled", True))
+
+
+def _remote_digest(source, fetch, git_clone):
+    kind = _classify(source)
+    with tempfile.TemporaryDirectory(prefix="b3-check-") as work:
+        if kind == "raw":
+            text = (fetch or _default_fetch)(source)
+            if isinstance(text, bytes):
+                text = text.decode("utf-8")
+            info = validate_skill_text(str(text))
+            digest = hashlib.sha256(str(text).encode("utf-8")).hexdigest()
+        else:
+            candidate = _candidate_from_git(source, work, git_clone)
+            info = validate_skill_dir(candidate)
+            digest = hashlib.sha256(
+                (candidate / "SKILL.md").read_bytes()).hexdigest()
+    return info, digest
+
+
+def check_updates(name=None, data_dir=None, fetch=None, git_clone=None):
+    """Compare installed skills with their sources, without writing."""
+    registry = _registry(skills_root(data_dir))
+    names = [name] if name else sorted(registry)
+    rows = []
+    for skill_name in names:
+        record = registry.get(skill_name, {})
+        if not record.get("source") or record.get("kind") in ("draft", "local"):
+            if name:
+                raise SkillHubError(
+                    "skill '%s' has no hub source to check" % skill_name)
+            continue
+        try:
+            info, digest = _remote_digest(record["source"], fetch, git_clone)
+            rows.append({
+                "name": skill_name,
+                "update_available": digest != record.get("sha256"),
+                "current_version": record.get("version", ""),
+                "remote_version": info.get("version", ""),
+            })
+        except Exception as exc:
+            rows.append({"name": skill_name, "update_available": False,
+                         "error": str(exc)})
+    return rows
+
+
+def install_local(path, data_dir=None, approved=False, approve_fn=None,
+                  force=False):
+    """Install from a local skill folder or a .zip containing one."""
+    import zipfile
+
+    source = Path(path)
+    root = skills_root(data_dir)
+    with tempfile.TemporaryDirectory(prefix="b3-local-") as work:
+        if source.is_dir():
+            candidate = source
+            if not (candidate / "SKILL.md").is_file():
+                found = sorted(source.rglob("SKILL.md"),
+                               key=lambda p: (len(p.parts), str(p)))
+                if not found:
+                    raise SkillHubError("no SKILL.md under %s" % source)
+                candidate = found[0].parent
+        elif source.is_file() and source.suffix.lower() == ".zip":
+            unpacked = Path(work) / "zip"
+            unpacked.mkdir()
+            with zipfile.ZipFile(source) as archive:
+                for member in archive.infolist():
+                    target = (unpacked / member.filename).resolve()
+                    inside = (unpacked.resolve() in target.parents
+                              or target == unpacked.resolve())
+                    if not inside:
+                        raise SkillHubError(
+                            "unsafe path in zip: %s" % member.filename)
+                    if not member.is_dir():
+                        target.parent.mkdir(parents=True, exist_ok=True)
+                        target.write_bytes(archive.read(member))
+            found = sorted(unpacked.rglob("SKILL.md"),
+                           key=lambda p: (len(p.parts), str(p)))
+            if not found:
+                raise SkillHubError("no SKILL.md in %s" % source)
+            candidate = found[0].parent
+        else:
+            raise SkillHubError("not a skill folder or .zip: %s" % source)
+        info = validate_skill_dir(candidate)
+        note = _approval_note(info, str(source))
+        _require_approval(note, approved, approve_fn)
+        dest = _place(candidate, root, info["name"], force)
+    record = _record_install(root, info, str(source), "local")
+    return {"name": info["name"], "description": info["description"],
+            "version": info["version"], "tags": info["tags"],
+            "path": str(dest), "source": str(source), "kind": "local",
+            "warnings": info["warnings"], "approval_note": note,
+            "installed_at": record["installed_at"],
+            "updated_at": record["updated_at"]}
+
+
+def export_skill(name, destination, data_dir=None):
+    """Zip an installed skill to destination; return its path."""
+    import zipfile
+
+    info = inspect_skill(name, data_dir=data_dir)
+    folder = Path(info["path"])
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in _skill_files(folder):
+            archive.write(path, str(Path(name) / path.relative_to(folder)))
+    return str(destination)
