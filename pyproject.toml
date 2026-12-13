@@ -2,6 +2,7 @@
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"
 
+
 [project]
 name = "b3-agent"
 version = "0.3.0"
@@ -25,7 +26,16 @@ Homepage = "https://github.com/DoDevo/B3"
 Repository = "https://github.com/DoDevo/B3"
 
 [project.scripts]
+B3 = "b3_agent.cli:main"
 b3 = "b3_agent.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["b3_agent*"]
+include = ["b3_agent*", "skills*", "locales*", "catalog*"]
+namespaces = true
+
+[tool.setuptools.package-data]
+b3_agent = ["**/*.md", "**/*.json", "**/*.toml", "**/*.yaml", "**/*.yml", "**/*.txt"]
+skills = ["**/*"]
+locales = ["**/*"]
+catalog = ["**/*"]
+"*" = ["**/*.md", "**/*.json", "**/*.toml", "**/*.yaml", "**/*.yml", "**/*.txt"]
