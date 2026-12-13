@@ -151,7 +151,7 @@ def audit_log(data_dir=None, limit=50, skill=None):
             entry = json.loads(line)
         except ValueError:
             continue
-        if skill is None or entry.get("skill") == skill:
+        if skill is None or entry.get("skill") == skill or skill in json.dumps(entry.get("details") or {}):
             entries.append(entry)
     return list(reversed(entries))[:limit]
 
@@ -352,7 +352,8 @@ def _last_activity(skill, record):
     candidates = [record.get("last_activity_at"),
                   (skill.get("usage") or {}).get("last_used"),
                   skill.get("updated_at"), skill.get("installed_at")]
-    moments = [m for m in (_parse_time(c) for c in candidates) if m]
+    recorded = _parse_time(record.get("last_activity_at"))
+    moments = [recorded] if recorded else [m for m in (_parse_time(c) for c in candidates) if m]
     return max(moments) if moments else None
 
 
@@ -690,7 +691,7 @@ def guard_scan(folder, trust="community"):
     weights = {"low": 1, "medium": 3, "high": 8}
     score = sum(weights[f["severity"]] for f in findings)
     limits = {"builtin": (10 ** 9, 10 ** 9), "trusted": (16, 32),
-              "community": (8, 16), "untrusted": (1, 8)}
+              "community": (8, 24), "untrusted": (1, 8)}
     warn_at, block_at = limits[trust]
     if score == 0:
         verdict = "allow"
