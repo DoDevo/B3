@@ -81,6 +81,10 @@ class Config:
     provider: str = "openrouter"
     fallback_model: str = ""
     approval_policy: str = "ask-write-run"
+    language: str = "en"
+    profile: str = "default"
+    backend: str = "local"
+    theme: str = "default"
     toolsets: str = ""
     token_budget: int = 0
     persona: str = "default"
@@ -112,6 +116,10 @@ class Config:
             provider=env.get("B3_PROVIDER", "openrouter"),
             fallback_model=env.get("B3_FALLBACK_MODEL", ""),
             approval_policy=env.get("B3_APPROVAL_POLICY", "ask-write-run"),
+            language=env.get("B3_LANGUAGE", "").strip() or env.get("B3_LANG", "en"),
+            profile=env.get("B3_PROFILE", "default"),
+            backend=env.get("B3_BACKEND", "local"),
+            theme=env.get("B3_THEME", "default"),
             toolsets=env.get("B3_TOOLSETS", ""),
             token_budget=_as_int(env.get("B3_TOKEN_BUDGET"), 0),
             persona=env.get("B3_PERSONA", "default"),
@@ -123,6 +131,12 @@ class Config:
             system_prompt=(env.get("B3_SYSTEM_PROMPT", "").strip()
                            or DEFAULT_SYSTEM_PROMPT),
         )
+
+    @property
+    def profile_dir(self):
+        from .profiles import profile_dir as _profile_dir
+
+        return _profile_dir(self.profile or "default")
 
     @property
     def has_api_key(self):
