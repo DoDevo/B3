@@ -189,9 +189,9 @@ def format_tokens(count: Optional[float]) -> str:
         return str(int(count))
     if count < 1_000_000:
         value = count / 1000.0
-        return (f"{value:.1f}k" if value < 100 else f"{value:.0f}k")
+        return (f"{value:.1f}".removesuffix(".0") + "k" if value < 100 else f"{value:.0f}k")
     value = count / 1_000_000.0
-    return f"{value:.1f}M" if value < 100 else f"{value:.0f}M"
+    return (f"{value:.1f}".removesuffix(".0") + "M" if value < 100 else f"{value:.0f}M")
 
 
 def format_elapsed(seconds: Optional[float]) -> str:
