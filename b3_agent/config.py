@@ -15,7 +15,8 @@ DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
 DEFAULT_MODEL = "openrouter/free"
 DEFAULT_SYSTEM_PROMPT = (
     "You are B3, a helpful AI agent running in a terminal. "
-    "Keep answers clear, practical, and concise."
+    "Keep answers clear, practical, and concise. "
+    "Use tools when they help you complete the user's task."
 )
 
 SETUP_TEXT = """B3 needs an API key to work. There is no demo mode.
@@ -23,22 +24,15 @@ SETUP_TEXT = """B3 needs an API key to work. There is no demo mode.
 Default (free): get an OpenRouter key at https://openrouter.ai/keys
 Custom API: any OpenAI-compatible base URL works.
 
-1. Copy the example file:  cp .env.example .env
-   (Windows PowerShell:     Copy-Item .env.example .env)
-2. Edit .env:
+Run b3 and B3 will guide you through setup inside the terminal,
+or copy .env.example to .env and edit it:
      B3_API_KEY=your-api-key-here
      B3_BASE_URL=https://openrouter.ai/api/v1
-     B3_MODEL=openrouter/free
-   For a custom API, change B3_BASE_URL and B3_MODEL to that
-   provider's base URL and model name.
-3. Run again:              python b3.py"""
+     B3_MODEL=openrouter/free"""
 
 
 def load_dotenv(path=".env"):
-    """Load simple KEY=value lines from a .env file into os.environ.
-
-    Existing environment variables win. Returns the values found.
-    """
+    """Load simple KEY=value lines from a .env file into os.environ."""
     found = {}
     try:
         lines = Path(path).read_text(encoding="utf-8").splitlines()
@@ -70,6 +64,12 @@ def _as_int(value, default):
         return default
 
 
+def _as_bool(value, default=True):
+    if value is None or str(value).strip() == "":
+        return default
+    return str(value).strip().lower() in {"1", "true", "yes", "on"}
+
+
 @dataclass
 class Config:
     """Runtime configuration for the B3 agent."""
@@ -81,11 +81,11 @@ class Config:
     max_tokens: int | None = None
     timeout: float = 120.0
     max_retries: int = 3
+    stream: bool = True
     system_prompt: str = field(default=DEFAULT_SYSTEM_PROMPT)
 
     @classmethod
     def from_env(cls, env=None, dotenv_path=".env"):
-        """Build a Config from the environment (and .env when env is None)."""
         if env is None:
             if dotenv_path:
                 load_dotenv(dotenv_path)
@@ -94,21 +94,20 @@ class Config:
         return cls(
             api_key=(
                 env.get("B3_API_KEY", "").strip()
-                or env.get("OPENAI_API_KEY", "").strip()
-            ),
+                or env.get("OPENAI_API_KEY", "").strip()),
             base_url=(
                 env.get("B3_BASE_URL", "").strip()
                 or env.get("OPENAI_BASE_URL", "").strip()
-                or DEFAULT_BASE_URL
-            ),
+                or DEFAULT_BASE_URL),
             model=env.get("B3_MODEL", "").strip() or DEFAULT_MODEL,
             temperature=_as_float(env.get("B3_TEMPERATURE"), 0.7),
             max_tokens=_as_int(max_tokens, None) if max_tokens else None,
             timeout=_as_float(env.get("B3_TIMEOUT"), 120.0),
             max_retries=max(0, _as_int(env.get("B3_MAX_RETRIES"), 3)),
+            stream=_as_bool(env.get("B3_STREAM"), True),
             system_prompt=(
-                env.get("B3_SYSTEM_PROMPT", "").strip() or DEFAULT_SYSTEM_PROMPT
-            ),
+                env.get("B3_SYSTEM_PROMPT", "").strip()
+                or DEFAULT_SYSTEM_PROMPT),
         )
 
     @property
@@ -116,16 +115,20 @@ class Config:
         return bool(self.api_key.strip())
 
     @property
-    def chat_completions_url(self):
-        """Chat endpoint for any base URL.
-
-        Accepts https://api.example.com/v1, the same with a trailing
-        slash, or a full .../chat/completions endpoint.
-        """
+    def _api_root(self):
         url = (self.base_url or DEFAULT_BASE_URL).strip().rstrip("/")
         if url.endswith("/chat/completions"):
-            return url
-        return url + "/chat/completions"
+            url = url[: -len("/chat/completions")]
+        return url
+
+    @property
+    def chat_completions_url(self):
+        """Chat endpoint for any base URL (slash/full endpoint ok)."""
+        return self._api_root + "/chat/completions"
+
+    @property
+    def models_url(self):
+        return self._api_root + "/models"
 
     def masked_key(self):
         key = self.api_key.strip()
@@ -142,6 +145,7 @@ class Config:
             "Model: " + self.model,
             "API key: " + self.masked_key(),
             "Temperature: " + str(self.temperature),
+            "Streaming: " + ("on" if self.stream else "off"),
             "Timeout: " + str(self.timeout) + "s",
             "Max retries: " + str(self.max_retries),
         ]
@@ -150,14 +154,18 @@ class Config:
         return "\n".join(lines)
 
     def save_env(self, path=".env"):
-        """Write the essential settings to a .env file with private rights."""
+        """Save settings to .env with private permissions."""
         target = Path(path)
-        target.write_text(
-            "B3_API_KEY=" + self.api_key + "\n"
-            "B3_BASE_URL=" + self.base_url + "\n"
-            "B3_MODEL=" + self.model + "\n",
-            encoding="utf-8",
-        )
+        lines = [
+            "B3_API_KEY=" + self.api_key,
+            "B3_BASE_URL=" + self.base_url,
+            "B3_MODEL=" + self.model,
+            "B3_TEMPERATURE=" + str(self.temperature),
+            "B3_STREAM=" + ("true" if self.stream else "false"),
+        ]
+        if "\n" not in self.system_prompt:
+            lines.append("B3_SYSTEM_PROMPT=" + self.system_prompt)
+        target.write_text("\n".join(lines) + "\n", encoding="utf-8")
         try:
             os.chmod(target, 0o600)
         except OSError:
