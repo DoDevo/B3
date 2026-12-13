@@ -32,7 +32,7 @@ ADVANCED_COMMANDS: Dict[str, str] = {
     "/persona": "show or switch persona", "/catalog": "browse catalog", "/backend": "terminal backend", "/lang": "language", "/mcp": "MCP servers and tools",
     "/delegate": "delegate a task to a subagent", "/plugins": "user plugins (disabled by default)",
     "/gateway": "messaging gateway status", "/soul": "show SOUL context",
-    "/context": "show loaded context", "/learn": "propose learning",
+    "/context": "show loaded context", "/learn": "propose learning", "/eval": "run evals", "/batch": "batch prompts", "/usage": "usage and context",
     "/proposals": "learning proposals", "/voice": "voice status",
     "/speak": "speak text", "/transcribe": "transcribe audio",
     "/browser": "browser tool", "/screenshot": "screenshot tool", "/toolsets": "enable or disable toolsets",
@@ -67,7 +67,7 @@ def _lane_command(agent, command, arg):
         "/speak": ("speech", "speak"),
         "/transcribe": ("speech", "transcribe"),
         "/browser": ("browser_tool", "browser"),
-        "/screenshot": ("browser_tool", "screenshot")}
+        "/screenshot": ("browser_tool", "screenshot"), "/eval": ("evals", "run_evals"), "/batch": ("batch", "run_batch")}
     module_name, func_name = routes[command]
     try:
         import importlib
@@ -77,7 +77,7 @@ def _lane_command(agent, command, arg):
             module = importlib.import_module(".speech_browser", __package__)
         except Exception as exc:
             return command + " unavailable: " + str(exc)
-    func = getattr(module, func_name, None)
+    func = getattr(module, func_name, None) or getattr(module, "main", None) or getattr(module, "run", None) or getattr(module, "describe", None) or getattr(module, "summary", None)
     if func is None:
         return command + " unavailable in this build."
     try:
@@ -97,7 +97,7 @@ def _lane_command(agent, command, arg):
 def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
         command = (command or "").lower(); arg = (arg or "").strip(); config = agent.config
         if command in ("/soul", "/context", "/learn", "/proposals",
-                "/voice", "/speak", "/transcribe", "/browser", "/screenshot"):
+                "/voice", "/speak", "/transcribe", "/browser", "/screenshot", "/eval", "/batch"):
         return _lane_command(agent, command, arg)
     if command == "/catalog":
             lines = []
