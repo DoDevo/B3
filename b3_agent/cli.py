@@ -54,6 +54,8 @@ def build_parser():
                         help="show detected device and its install steps")
     parser.add_argument("--base-url", metavar="URL",
                         help="custom OpenAI-compatible API base URL")
+    parser.add_argument("--profile", metavar="NAME",
+        help="config profile name")
     parser.add_argument("--model", metavar="MODEL", help="model name")
     parser.add_argument("--temperature", type=float, metavar="VALUE")
     parser.add_argument("--system", metavar="PROMPT",
@@ -392,6 +394,24 @@ def _subcommand(argv):
     config = Config.from_env()
     if name == "setup":
         return _provider_setup(config)
+    if name == "completion":
+        shell = rest[0] if rest else "bash"
+        try:
+            from .completions import completion_script
+            print(completion_script(shell))
+        except Exception:
+            print("Completion scripts are in scripts/completions/ for bash, zsh, fish, PowerShell.")
+        return 0
+    if name == "import-hermes":
+        try:
+            from . import importer
+            func = getattr(importer, "import_hermes", None)
+            dry = "--apply" not in rest
+            print(func(dry_run=dry) if func else "Importer unavailable.")
+        except Exception as exc:
+            print("Import failed: " + str(exc))
+            return 2
+        return 0
     if name == "doctor":
         from .providers import doctor_report
         print(doctor_report(config, ping="--ping" in rest))
@@ -434,7 +454,8 @@ def _subcommand(argv):
             print("Usage: B3 cron list|add <schedule> <task>|remove|pause|resume <id>|run-due")
             return 2
         return 0
-    if name in ("backup", "restore", "backup-inspect"):
+    if name in ("backup", "restore", "backup-inspect", "completion",
+            "import-hermes"):
         from . import backup as backup_module
         if name == "backup":
             print("Warning: a backup may contain secrets. Keep it private.")
