@@ -238,3 +238,33 @@ Write/run tools always need approval. Calculator never uses
 
 Copyright (c) 2026 MD BIPLOB HOSSAIN. All rights reserved.
 You may clone and run B3 for personal use. See [LICENSE](LICENSE).
+
+
+## Version 0.3.0 commands and providers
+
+Type `B3` to chat. Subcommands: `B3 setup`, `B3 model`, `B3 doctor`,
+`B3 gateway`, `B3 cron`, `B3 backup`, `B3 completion`,
+`B3 import-hermes`, `B3 acp`, `B3 lsp`, `B3 dashboard`,
+`B3 update` / `B3 upgrade`, `B3 --run-due`, `B3 --profile NAME`,
+`B3 --lang CODE`, `B3 --version`, `B3 --help`.
+
+In chat, type `/` for suggestions. Key commands: `/setup`,
+`/providers`, `/connect <provider>`, `/disconnect <provider>`,
+`/model`, `/models`, `/settings`, `/memory`, `/skills`, `/new`,
+`/retry`, `/undo`, `/compress`, `/usage`, `/doctor`, `/delegate`,
+`/schedule`, `/mcp`, `/plugins`, `/gateway`, `/audit`, `/backup`,
+`/soul`, `/context`, `/learn`, `/proposals`, `/voice`, `/browser`,
+`/upgrade`, `/exit`.
+
+Providers: 40-entry catalogue including OpenRouter, Nous Portal,
+OpenAI, Anthropic, Google Gemini, xAI, DeepSeek, Qwen, Kimi,
+MiniMax, GLM/Z.AI, Ollama local/cloud, LM Studio, and any custom
+OpenAI-compatible base URL. Nous Portal connecting uses your own
+Nous API key and draws on Nous credits/subscription; B3 never
+impersonates another app's OAuth client. Gateway env vars:
+`B3_GATEWAY=1`, `B3_TELEGRAM_TOKEN`, `B3_TELEGRAM_ALLOWLIST`.
+Familiar home: `~/.b3` on Linux/Termux, `%USERPROFILE%\.b3` on
+Windows, with safe migration from the legacy data directory.
+
+Docs: [Architecture](docs/ARCHITECTURE.md), [Install](docs/INSTALL.md),
+[Examples](examples/), [Scripts](scripts/), [Changelog](CHANGELOG.md).
