@@ -8,7 +8,7 @@
 # into an image layer. When a new runtime directory lands in the repo,
 # add it to the COPY list below (and to flake.nix).
 
-FROM python:3.12-slim-bookworm
+FROM python:3.15-slim-bookworm
 
 ARG B3_VERSION=dev
 ARG VCS_REF=unknown
