@@ -1,0 +1,212 @@
+"""Local usage / cost / latency monitoring for B3 (original, stdlib).
+
+Events live in a local SQLite file only.  This module performs no
+network I/O and uploads no telemetry, ever; summaries are computed
+on-device for `b3 usage`-style views.  Costs are estimates from a
+caller-supplied price table (USD per 1M tokens); unknown models cost
+0.0 and are flagged in the summary rather than guessed.
+
+Integration note for the CLI lane: `b3 usage [--days N] [--json]
+[--db PATH]` delegates to main() here; the agent/client lane should
+call UsageStore.record(...) after each API call with provider usage.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sqlite3
+import time
+from dataclasses import dataclass
+from pathlib import Path
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS usage_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts REAL NOT NULL,
+  model TEXT NOT NULL DEFAULT '',
+  provider TEXT NOT NULL DEFAULT '',
+  session_id TEXT NOT NULL DEFAULT '',
+  prompt_tokens INTEGER NOT NULL DEFAULT 0,
+  completion_tokens INTEGER NOT NULL DEFAULT 0,
+  cached_tokens INTEGER NOT NULL DEFAULT 0,
+  latency_ms REAL NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0,
+  ok INTEGER NOT NULL DEFAULT 1,
+  error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_usage_ts ON usage_events(ts);
+CREATE INDEX IF NOT EXISTS idx_usage_model ON usage_events(model);
+"""
+
+
+def default_db_path() -> Path:
+    home = os.environ.get("B3_HOME")
+    base = Path(home) if home else Path.home() / ".b3"
+    return base / "usage.db"
+
+
+@dataclass(frozen=True)
+class Price:
+    input_per_mtok: float = 0.0
+    output_per_mtok: float = 0.0
+    cached_per_mtok: float | None = None
+
+
+def load_prices(path: str | Path | None = None) -> dict[str, Price]:
+    """Prices from a JSON file or B3_PRICES_JSON; {} when unset."""
+    raw = ""
+    if path:
+        raw = Path(path).read_text(encoding="utf-8")
+    elif os.environ.get("B3_PRICES_JSON"):
+        raw = os.environ["B3_PRICES_JSON"]
+    if not raw:
+        return {}
+    data = json.loads(raw)
+    prices: dict[str, Price] = {}
+    for model, spec in data.items():
+        if isinstance(spec, (list, tuple)):
+            spec = {"input_per_mtok": spec[0], "output_per_mtok": spec[1] if len(spec) > 1 else 0}
+        prices[str(model)] = Price(float(spec.get("input_per_mtok", 0)),
+                                   float(spec.get("output_per_mtok", 0)),
+                                   spec.get("cached_per_mtok"))
+    return prices
+
+
+def estimate_cost(model: str, prompt_tokens: int, completion_tokens: int,
+                  cached_tokens: int = 0, prices: dict[str, Price] | None = None) -> float | None:
+    price = (prices or {}).get(model)
+    if price is None:
+        return None
+    cached = min(max(cached_tokens, 0), max(prompt_tokens, 0))
+    fresh = max(prompt_tokens, 0) - cached
+    cached_rate = price.cached_per_mtok if price.cached_per_mtok is not None else price.input_per_mtok
+    return round((fresh * price.input_per_mtok + cached * cached_rate +
+                  max(completion_tokens, 0) * price.output_per_mtok) / 1_000_000, 8)
+
+
+def _percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    rank = min(len(ordered) - 1, max(0, int(round(pct / 100 * (len(ordered) - 1)))))
+    return round(ordered[rank], 3)
+
+
+class UsageStore:
+    def __init__(self, path: str | Path | None = None, prices: dict[str, Price] | None = None):
+        self.path = Path(path) if path else default_db_path()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.prices = prices if prices is not None else load_prices()
+        self._db = sqlite3.connect(str(self.path))
+        self._db.row_factory = sqlite3.Row
+        self._db.executescript(SCHEMA)
+        self._db.commit()
+
+    def close(self) -> None:
+        self._db.close()
+
+    def __enter__(self) -> "UsageStore":
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.close()
+
+    def record(self, model: str = "", provider: str = "", session_id: str = "",
+               prompt_tokens: int = 0, completion_tokens: int = 0, cached_tokens: int = 0,
+               latency_ms: float = 0.0, ok: bool = True, error: str = "",
+               usage: dict | None = None, ts: float | None = None) -> float:
+        if usage:
+            prompt_tokens = int(usage.get("prompt_tokens") or usage.get("input_tokens") or prompt_tokens)
+            completion_tokens = int(usage.get("completion_tokens") or usage.get("output_tokens") or completion_tokens)
+            details = usage.get("prompt_tokens_details") or {}
+            cached_tokens = int(usage.get("cached_tokens") or details.get("cached_tokens") or cached_tokens)
+        cost = estimate_cost(model, prompt_tokens, completion_tokens, cached_tokens, self.prices)
+        self._db.execute(
+            "INSERT INTO usage_events(ts,model,provider,session_id,prompt_tokens,"
+            "completion_tokens,cached_tokens,latency_ms,cost_usd,ok,error) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+            (ts if ts is not None else time.time(), model, provider, session_id,
+             int(prompt_tokens), int(completion_tokens), int(cached_tokens),
+             float(latency_ms), cost or 0.0, 1 if ok else 0, error[:500]))
+        self._db.commit()
+        return cost or 0.0
+
+    def summary(self, days: float | None = 30, model: str | None = None) -> dict:
+        clauses, params = [], []
+        if days is not None:
+            clauses.append("ts >= ?")
+            params.append(time.time() - days * 86400)
+        if model:
+            clauses.append("model = ?")
+            params.append(model)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        rows = self._db.execute(f"SELECT * FROM usage_events{where}", params).fetchall()
+        latencies = [float(r["latency_ms"]) for r in rows if r["latency_ms"]]
+        by_model: dict[str, dict] = {}
+        unpriced: set[str] = set()
+        for r in rows:
+            entry = by_model.setdefault(r["model"] or "(unknown)",
+                {"calls": 0, "prompt_tokens": 0, "completion_tokens": 0, "cost_usd": 0.0, "errors": 0})
+            entry["calls"] += 1
+            entry["prompt_tokens"] += r["prompt_tokens"]
+            entry["completion_tokens"] += r["completion_tokens"]
+            entry["cost_usd"] = round(entry["cost_usd"] + r["cost_usd"], 8)
+            entry["errors"] += 0 if r["ok"] else 1
+            if r["model"] and r["model"] not in self.prices:
+                unpriced.add(r["model"])
+        return {
+            "days": days,
+            "calls": len(rows),
+            "errors": sum(0 if r["ok"] else 1 for r in rows),
+            "prompt_tokens": sum(r["prompt_tokens"] for r in rows),
+            "completion_tokens": sum(r["completion_tokens"] for r in rows),
+            "cached_tokens": sum(r["cached_tokens"] for r in rows),
+            "cost_usd": round(sum(r["cost_usd"] for r in rows), 8),
+            "latency_ms": {"mean": round(sum(latencies) / len(latencies), 3) if latencies else 0.0,
+                           "p50": _percentile(latencies, 50), "p95": _percentile(latencies, 95)},
+            "by_model": by_model,
+            "unpriced_models": sorted(unpriced),
+            "telemetry_upload": False,
+        }
+
+    def prune(self, older_than_days: float) -> int:
+        cur = self._db.execute("DELETE FROM usage_events WHERE ts < ?",
+                               (time.time() - older_than_days * 86400,))
+        self._db.commit()
+        return cur.rowcount
+
+
+def format_summary(summary: dict) -> str:
+    lat = summary["latency_ms"]
+    lines = [f"usage (last {summary['days']} days, local only): "
+             f"{summary['calls']} calls, {summary['errors']} errors, "
+             f"{summary['prompt_tokens']} prompt + {summary['completion_tokens']} completion tokens, "
+             f"est. cost ${summary['cost_usd']:.4f}, "
+             f"latency mean/p50/p95 {lat['mean']}/{lat['p50']}/{lat['p95']} ms"]
+    for model, e in sorted(summary["by_model"].items()):
+        lines.append(f"  {model}: {e['calls']} calls, {e['prompt_tokens']}+{e['completion_tokens']} tok, ${e['cost_usd']:.4f}")
+    if summary["unpriced_models"]:
+        lines.append("  unpriced (cost unknown): " + ", ".join(summary["unpriced_models"]))
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(prog="b3 usage", description="Show local B3 usage (no telemetry upload)")
+    parser.add_argument("--days", type=float, default=30)
+    parser.add_argument("--db")
+    parser.add_argument("--prices", help="JSON price table file")
+    parser.add_argument("--model")
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--prune-days", type=float, help="delete events older than N days first")
+    args = parser.parse_args(argv)
+    with UsageStore(args.db, load_prices(args.prices)) as store:
+        if args.prune_days:
+            print(f"pruned {store.prune(args.prune_days)} old events")
+        summary = store.summary(days=args.days, model=args.model)
+    print(json.dumps(summary, indent=2) if args.json else format_summary(summary))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
