@@ -45,6 +45,13 @@ def normalise_policy(value: str) -> str:
 
 
 def needs_approval(tool_name: str, policy: str) -> bool:
+    if (tool_name or "").strip().lower() in APPROVAL_POLICIES:
+        policy_name = normalise_policy(tool_name)
+        if policy_name == "trusted":
+            return False
+        if policy_name == "ask":
+            return True
+        return (policy or "").strip().lower() in {"write", "run"}
     policy = normalise_policy(policy)
     if policy == "trusted":
         return False
