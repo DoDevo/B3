@@ -6,6 +6,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from .persistence import StateDB
 from .platform_detect import data_dir
 
 
@@ -77,6 +78,7 @@ class Session:
         )
 
     def save(self, path=None):
+        StateDB().kv_set("session", {"messages": self.messages, "prompt_tokens": self.prompt_tokens, "completion_tokens": self.completion_tokens, "total_tokens": self.total_tokens})
         target = Path(path) if path else default_session_path()
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(
