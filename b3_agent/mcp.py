@@ -332,3 +332,49 @@ class McpManager:
             lines.append(f"{name}: {tools or 'no tools'}")
         lines.extend(self.errors)
         return "\n".join(lines) if lines else "No MCP servers configured (mcp.json)."
+
+
+    def request(self, server: str, method: str,
+                params: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        """Generic JSON-RPC request to one connected server."""
+        self._ensure()
+        client = self.clients.get(server)
+        if client is None:
+            raise RuntimeError(f"MCP server not available: {server}")
+        return client._request(method, params or {})
+
+    def ping(self, server: str) -> bool:
+        try:
+            self.request(server, "ping")
+            return True
+        except Exception:
+            return False
+
+    def list_resources(self, server: str) -> List[Dict[str, Any]]:
+        try:
+            result = self.request(server, "resources/list")
+        except Exception:
+            return []
+        return [r for r in result.get("resources") or []
+                if isinstance(r, dict)]
+
+    def read_resource(self, server: str, uri: str) -> str:
+        result = self.request(server, "resources/read", {"uri": uri})
+        parts = []
+        for block in result.get("contents") or []:
+            if isinstance(block, dict) and block.get("text"):
+                parts.append(str(block["text"]))
+        return "\n".join(parts)
+
+    def list_prompts(self, server: str) -> List[Dict[str, Any]]:
+        try:
+            result = self.request(server, "prompts/list")
+        except Exception:
+            return []
+        return [p for p in result.get("prompts") or []
+                if isinstance(p, dict)]
+
+    def get_prompt(self, server: str, name: str,
+                   arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        return self.request(server, "prompts/get",
+                            {"name": name, "arguments": arguments or {}})
