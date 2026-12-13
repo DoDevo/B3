@@ -95,257 +95,257 @@ def _lane_command(agent, command, arg):
 
 
 def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
-    command = (command or "").lower(); arg = (arg or "").strip(); config = agent.config
-    if command in ("/soul", "/context", "/learn", "/proposals",
-            "/voice", "/speak", "/transcribe", "/browser", "/screenshot"):
-        return _lane_command(agent, command, arg)
-    if command == "/catalog":
-            lines = []
-            try:
-                from .plugin_sources import discover_all
-
-                for item in discover_all():
-                    text = str(item)
-                    if not arg or arg.lower() in text.lower():
-                        lines.append(text)
-                except Exception as error:
-                    lines.append("Catalog discovery unavailable: " + str(error))
-                for skill in getattr(agent, "skills", []):
-                    if not arg or arg.lower() in skill.name.lower():
-                        lines.append("skill: " + skill.name + " - " + skill.description)
-                translator = getattr(agent, "translator", None)
-                heading = translator("catalog.found", count=len(lines)) if translator else (str(len(lines)) + " catalog entries")
-                return heading + chr(10) + (chr(10).join(lines) or "No catalog entries.")
-            if command == "/backend":
-                if arg:
-                    agent.config.backend = arg.split()[0]
-                    _save_config(agent)
-                    try:
-                        from .backends import make_backend
-    
-                        agent.backend = make_backend(agent.config, approve=getattr(agent, "approve_action", None))
-                    except Exception as error:
-                        return "Backend set to " + agent.config.backend + " but unavailable: " + str(error)
-                return "Backend: " + str(getattr(agent.config, "backend", "local")) + " (local/docker/ssh/modal/daytona/vercel/custom)"
-            if command == "/lang":
-                if arg:
-                    agent.config.language = arg.split()[0]
-                    _save_config(agent)
-                    from .i18n import get_translator
-    
-                    agent.translator = get_translator(agent.config.language)
-                translator = getattr(agent, "translator", None)
-                ready = translator("app.ready") if translator else "ready"
-                return "Language: " + str(getattr(agent.config, "language", "en")) + " - " + ready
-            if command == "/audit":
-            try:
-                from . import security
-                func = getattr(security, "recent_audit", None) or getattr(security, "audit_log", None) or getattr(security, "format_audit", None)
-                return str(func(arg)) if func else "Audit log unavailable."
-            except Exception as exc:
-                return "Audit unavailable: " + str(exc)
-        if command == "/backup":
-            try:
-                from . import backup as backup_module
-                func = getattr(backup_module, "create_backup", None) or getattr(backup_module, "backup", None)
-                return "Warning: backup may contain secrets. " + str(func(arg) if arg else func()) if func else "Backup unavailable."
-            except Exception as exc:
-                return "Backup failed: " + str(exc)
-        if command == "/skill" and arg.split()[0:1] and arg.split()[0] in ("install", "list", "available", "search", "update", "remove", "enable", "disable", "inspect", "stats", "draft"):
-            action, _, rest = arg.partition(" ")
-            try:
-                from . import skillhub
-                func = getattr(skillhub, action, None) or getattr(skillhub, action + "_skill", None) or getattr(skillhub, "skill_" + action, None)
-                if func is None:
-                    hub = getattr(skillhub, "SkillHub", None)
-                    func = getattr(hub(), action, None) if hub else None
-                return str(func(rest.strip())) if func else "Skill hub action unavailable: " + action
-            except Exception as exc:
-                return "Skill hub failed: " + str(exc)
-        if command == "/new":
-            agent.session.clear(); agent.active_skill = None
-            return "Started a fresh session. Memory and skills are unchanged."
-        if command == "/stop":
-            agent.stop_requested = True
-            return "Stop requested. The current tool loop will end at the next step."
-        if command == "/retry":
-            last = getattr(agent, "last_user_text", "") or ""
-            if not last:
-                return "Nothing to retry yet."
-            agent.stop_requested = False
-            return agent.ask(last)
-        if command == "/compress":
-            messages, report = compress_messages(list(agent.session.messages), keep_recent=6, summariser=make_api_summariser(agent.client, config))
-            if not report["changed"]:
-                return "Conversation is already short; nothing to compress."
-            agent.session.messages = messages; agent.session.save()
-            return f"Compressed {report['removed']} older messages ({report['source']} summary): {report['before_tokens']} -> {report['after_tokens']} estimated tokens."
-        if command == "/usage":
-            status = budget_status(messages_tokens(list(agent.session.messages)), int(getattr(config, "token_budget", 0) or 0))
-            base = agent.session.usage_text() if hasattr(agent.session, "usage_text") else ""
-            return (base + "\nContext: " + status["message"]).strip()
-        if command == "/undo":
-            item = CheckpointStore().undo_last()
-            return "No checkpoints to undo." if item is None else f"Restored checkpoint for {item['path']} ({item.get('reason', 'edit')})."
-        if command == "/checkpoints":
-            return CheckpointStore().describe()
-        if command == "/approval":
-            if not arg:
-                return f"Approval policy: {getattr(config, 'approval_policy', 'ask-write-run')}\nSet with /approval ask | ask-write-run | trusted"
-            config.approval_policy = normalise_policy(arg); _save_config(agent)
-            return f"Approval policy set to {config.approval_policy}."
-        if command == "/toolsets":
-            if not arg:
-                return "Toolsets: " + format_toolsets(parse_toolsets(getattr(config, "toolsets", "") or "")) + "\nSet with /toolsets files=on,shell=off,web=on,mcp=on,plugins=off"
-            config.toolsets = format_toolsets(parse_toolsets(arg)); _save_config(agent)
-            return "Toolsets: " + config.toolsets
-        if command == "/doctor":
-            def _ping() -> str:
-                result = agent.client.chat([{"role": "user", "content": "Reply with: pong"}], tools=None)
-                return str(getattr(result, "content", result) or "ok")[:120]
-            return doctor_report(config, ping=_ping if arg == "ping" else None)
-        if command == "/models":
-            try:
-                models = list_models(config)
-            except Exception as exc:
-                return f"Could not list models from {config.base_url}: {exc}"
-            if not models:
-                return "The API returned no models."
-            lines = [f"Models from {config.base_url} ({len(models)}):"]
-            lines += [f"- {name}" + (" (current)" if name == config.model else "") for name in models[:100]]
-            return "\n".join(lines)
-        if command == "/providers":
-            return describe_providers(config)
-        if command == "/provider":
-            if not arg:
-                return describe_providers(config)
-            result = apply_profile(config, arg); _save_config(agent); return result
-        if command == "/connect":
-            parts = arg.split(None, 1)
-            profile = get_profile(parts[0]) if parts else None
-            if profile is None:
-                return "Usage: /connect <provider> [api-key]. See /providers."
-            key = parts[1].strip() if len(parts) > 1 else ""
-            if profile.auth_type == "local":
-                result = apply_profile(config, profile.name); _save_config(agent)
-                return result + "\nLocal provider selected. Test with /ping or list models with /models."
-            if not key:
-                lines = [f"Connect {profile.label} ({profile.auth_type})", profile.notes]
-                if profile.auth_url:
-                    lines.append(f"Open: {profile.auth_url}")
-                lines.append("Run /setup and choose this provider for the guided browser/key flow, or /connect " + profile.name + " <api-key>.")
-                return "\n".join(line for line in lines if line)
-            apply_profile(config, profile.name); config.api_key = key
-            CredentialStore().set(profile.name, {"type": "api_key", "api_key": key}); _save_config(agent)
-            return f"Connected {profile.label}. Credential saved privately. Test with /ping, list models with /models."
-        if command == "/disconnect":
-            profile = get_profile(arg)
-            if profile is None:
-                return "Usage: /disconnect <provider>"
-            removed = CredentialStore().delete(profile.name)
-            if getattr(config, "provider", "") == profile.name:
-                config.api_key = ""; _save_config(agent)
-            return f"Disconnected {profile.label}." if removed else f"{profile.label} was not connected."
-        if command == "/fallback":
-            if not arg:
-                return f"Fallback model: {getattr(config, 'fallback_model', '') or '(none)'}"
-            config.fallback_model = "" if arg.lower() in {"none", "off", "clear"} else arg; _save_config(agent)
-            return f"Fallback model: {config.fallback_model or '(none)'}"
-        if command == "/session":
-            parts = arg.split(None, 1); action = parts[0].lower() if parts else "list"; rest = parts[1] if len(parts) > 1 else ""
-            index = SearchIndex()
-            if action == "search":
-                index.rebuild(); return format_results(index.search(rest, kind="session"), rest)
-            if action == "export":
-                fmt = "json" if rest.lower() == "json" else "md"
-                session = {"title": "B3 session", "messages": list(agent.session.messages)}
-                out = data_dir() / f"session-export.{fmt}"; out.parent.mkdir(parents=True, exist_ok=True)
-                out.write_text(export_session(session, fmt), encoding="utf-8")
-                return f"Exported {len(session['messages'])} messages to {out}"
-            counts = index.rebuild()
-            return f"Indexed {counts['sessions']} session file(s) and {counts['memory']} memory fact(s). Use /session search <words> or /session export."
-        if command == "/memory" and arg.lower().startswith("search"):
-            query = arg[6:].strip(); index = SearchIndex(); index.rebuild()
-            return format_results(index.search(query, kind="memory"), query)
-        if command == "/skill":
-            parts = arg.split(None, 1); action = parts[0].lower() if parts else ""; rest = parts[1] if len(parts) > 1 else ""
-            if action == "usage":
-                return SkillUsage().summary()
-            if action in {"validate", "version"}:
-                skills = agent.skills if isinstance(agent.skills, list) else []
-                selected = [s for s in skills if not rest or s.name == rest]
-                if not selected:
-                    return f"Skill not found: {rest}"
+        command = (command or "").lower(); arg = (arg or "").strip(); config = agent.config
+        if command in ("/soul", "/context", "/learn", "/proposals",
+                "/voice", "/speak", "/transcribe", "/browser", "/screenshot"):
+            return _lane_command(agent, command, arg)
+        if command == "/catalog":
                 lines = []
-                for skill in selected:
-                    path = Path(getattr(skill, "path", "") or "")
-                    result = validate_skill(path) if str(path) else {"ok": False, "errors": ["no path"], "warnings": [], "name": skill.name, "version": "unversioned"}
-                    lines.append(format_validation(result) if action == "validate" else f"{skill.name}: version {result.get('version')}")
-                return "\n".join(lines)
-            return None
-        if command == "/schedule":
-            scheduler = Scheduler(); parts = arg.split(None, 1); action = parts[0].lower() if parts else "list"; rest = parts[1] if len(parts) > 1 else ""
-            if action == "add":
-                match = re.match(r"^(every\s+\d+\s*[mh]|daily\s+\d{1,2}:\d{2}|(?:\S+\s+){4}\S+)\s+(.+)$", rest, re.I | re.S)
-                if not match:
-                    return "Usage: /schedule add daily 09:00 <prompt> | /schedule add every 2h <prompt>"
                 try:
-                    job = scheduler.add(match.group(1), match.group(2))
-                except ValueError as exc:
-                    return str(exc)
-                return f"Scheduled {job['id']} [{job['schedule']}]: {job['prompt']}"
-            if action == "remove":
-                return "Removed." if scheduler.remove(rest.strip()) else f"No scheduled task: {rest}"
-            if action in {"run-due", "run_due", "run"}:
-                results = scheduler.run_due(lambda prompt: agent.handle(prompt))
-                return "No scheduled tasks are due." if not results else "\n\n".join(f"[{r['id']}] {r['prompt']}\n{r['output'] or r['error']}" for r in results)
-            return scheduler.describe() + "\nRun due tasks with /schedule run-due or B3 --run-due."
-        if command == "/profile":
-            store = ProfileStore(); parts = arg.split(None, 1); action = parts[0].lower() if parts else "list"; rest = parts[1] if len(parts) > 1 else ""
-            if action == "create" and rest:
-                return f"Created profile: {store.create(rest, config)} (API key not copied)"
-            if action in {"switch", "use"} and rest:
-                if store.switch(rest, config) is None:
-                    return f"Profile not found: {rest}"
-                _save_config(agent); return f"Switched to profile {rest}: model={config.model} base_url={config.base_url}"
-            return store.describe()
-        if command == "/persona":
-            store = ProfileStore()
-            if not arg:
-                return f"Persona: {getattr(config, 'persona', 'default')}\nAvailable: " + ", ".join(sorted(store.personas()))
-            parts = arg.split(None, 1)
-            if parts[0].lower() == "set" and len(parts) > 1:
-                name_text = parts[1].split(None, 1)
-                if len(name_text) == 2:
-                    return f"Saved persona: {store.set_persona(name_text[0], name_text[1])}"
-                return "Usage: /persona set <name> <instruction>"
-            text = store.persona_text(arg)
-            if text is None:
-                return f"Persona not found: {arg}. Available: " + ", ".join(sorted(store.personas()))
-            config.persona = arg.strip().lower(); _save_config(agent)
-            return f"Persona set to {config.persona}." + (f" {text}" if text else "")
-        if command == "/mcp":
-            manager = _mcp(agent)
-            if arg.lower() == "tools":
-                tools = manager.openai_tools()
-                if not tools:
-                    return manager.describe()
-                return "MCP tools:\n" + "\n".join(f"- {t['function']['name']}: {t['function'].get('description', '')}" for t in tools)
-            return manager.describe() + "\nList tools with /mcp tools."
-        if command == "/delegate":
-            return "Usage: /delegate <task>" if not arg else delegate(agent, arg)["result"]
-        if command == "/plugins":
-            manager = _plugins(agent); parts = arg.split(None, 1)
-            if parts and parts[0].lower() in {"enable", "disable"} and len(parts) > 1:
-                name = parts[1].strip(); enabled = parse_enabled(getattr(config, "plugins_enabled", "") or "")
-                if parts[0].lower() == "enable" and name not in enabled:
-                    enabled.append(name)
-                if parts[0].lower() == "disable" and name in enabled:
-                    enabled.remove(name)
-                config.plugins_enabled = ",".join(enabled); _save_config(agent)
-                agent.plugin_manager = PluginManager(enabled=enabled)
-                return PLUGIN_WARNING + f"\nEnabled plugins: {config.plugins_enabled or '(none)'}"
-            return manager.describe()
-        if command == "/gateway":
-            return gateway_status() if gateway_status else "Gateway unavailable." + " Start it with: B3 gateway"
-        return None
+                    from .plugin_sources import discover_all
+    
+                    for item in discover_all():
+                        text = str(item)
+                        if not arg or arg.lower() in text.lower():
+                            lines.append(text)
+                    except Exception as error:
+                        lines.append("Catalog discovery unavailable: " + str(error))
+                    for skill in getattr(agent, "skills", []):
+                        if not arg or arg.lower() in skill.name.lower():
+                            lines.append("skill: " + skill.name + " - " + skill.description)
+                    translator = getattr(agent, "translator", None)
+                    heading = translator("catalog.found", count=len(lines)) if translator else (str(len(lines)) + " catalog entries")
+                    return heading + chr(10) + (chr(10).join(lines) or "No catalog entries.")
+                if command == "/backend":
+                    if arg:
+                        agent.config.backend = arg.split()[0]
+                        _save_config(agent)
+                        try:
+                            from .backends import make_backend
+        
+                            agent.backend = make_backend(agent.config, approve=getattr(agent, "approve_action", None))
+                        except Exception as error:
+                            return "Backend set to " + agent.config.backend + " but unavailable: " + str(error)
+                    return "Backend: " + str(getattr(agent.config, "backend", "local")) + " (local/docker/ssh/modal/daytona/vercel/custom)"
+                if command == "/lang":
+                    if arg:
+                        agent.config.language = arg.split()[0]
+                        _save_config(agent)
+                        from .i18n import get_translator
+        
+                        agent.translator = get_translator(agent.config.language)
+                    translator = getattr(agent, "translator", None)
+                    ready = translator("app.ready") if translator else "ready"
+                    return "Language: " + str(getattr(agent.config, "language", "en")) + " - " + ready
+                if command == "/audit":
+                try:
+                    from . import security
+                    func = getattr(security, "recent_audit", None) or getattr(security, "audit_log", None) or getattr(security, "format_audit", None)
+                    return str(func(arg)) if func else "Audit log unavailable."
+                except Exception as exc:
+                    return "Audit unavailable: " + str(exc)
+            if command == "/backup":
+                try:
+                    from . import backup as backup_module
+                    func = getattr(backup_module, "create_backup", None) or getattr(backup_module, "backup", None)
+                    return "Warning: backup may contain secrets. " + str(func(arg) if arg else func()) if func else "Backup unavailable."
+                except Exception as exc:
+                    return "Backup failed: " + str(exc)
+            if command == "/skill" and arg.split()[0:1] and arg.split()[0] in ("install", "list", "available", "search", "update", "remove", "enable", "disable", "inspect", "stats", "draft"):
+                action, _, rest = arg.partition(" ")
+                try:
+                    from . import skillhub
+                    func = getattr(skillhub, action, None) or getattr(skillhub, action + "_skill", None) or getattr(skillhub, "skill_" + action, None)
+                    if func is None:
+                        hub = getattr(skillhub, "SkillHub", None)
+                        func = getattr(hub(), action, None) if hub else None
+                    return str(func(rest.strip())) if func else "Skill hub action unavailable: " + action
+                except Exception as exc:
+                    return "Skill hub failed: " + str(exc)
+            if command == "/new":
+                agent.session.clear(); agent.active_skill = None
+                return "Started a fresh session. Memory and skills are unchanged."
+            if command == "/stop":
+                agent.stop_requested = True
+                return "Stop requested. The current tool loop will end at the next step."
+            if command == "/retry":
+                last = getattr(agent, "last_user_text", "") or ""
+                if not last:
+                    return "Nothing to retry yet."
+                agent.stop_requested = False
+                return agent.ask(last)
+            if command == "/compress":
+                messages, report = compress_messages(list(agent.session.messages), keep_recent=6, summariser=make_api_summariser(agent.client, config))
+                if not report["changed"]:
+                    return "Conversation is already short; nothing to compress."
+                agent.session.messages = messages; agent.session.save()
+                return f"Compressed {report['removed']} older messages ({report['source']} summary): {report['before_tokens']} -> {report['after_tokens']} estimated tokens."
+            if command == "/usage":
+                status = budget_status(messages_tokens(list(agent.session.messages)), int(getattr(config, "token_budget", 0) or 0))
+                base = agent.session.usage_text() if hasattr(agent.session, "usage_text") else ""
+                return (base + "\nContext: " + status["message"]).strip()
+            if command == "/undo":
+                item = CheckpointStore().undo_last()
+                return "No checkpoints to undo." if item is None else f"Restored checkpoint for {item['path']} ({item.get('reason', 'edit')})."
+            if command == "/checkpoints":
+                return CheckpointStore().describe()
+            if command == "/approval":
+                if not arg:
+                    return f"Approval policy: {getattr(config, 'approval_policy', 'ask-write-run')}\nSet with /approval ask | ask-write-run | trusted"
+                config.approval_policy = normalise_policy(arg); _save_config(agent)
+                return f"Approval policy set to {config.approval_policy}."
+            if command == "/toolsets":
+                if not arg:
+                    return "Toolsets: " + format_toolsets(parse_toolsets(getattr(config, "toolsets", "") or "")) + "\nSet with /toolsets files=on,shell=off,web=on,mcp=on,plugins=off"
+                config.toolsets = format_toolsets(parse_toolsets(arg)); _save_config(agent)
+                return "Toolsets: " + config.toolsets
+            if command == "/doctor":
+                def _ping() -> str:
+                    result = agent.client.chat([{"role": "user", "content": "Reply with: pong"}], tools=None)
+                    return str(getattr(result, "content", result) or "ok")[:120]
+                return doctor_report(config, ping=_ping if arg == "ping" else None)
+            if command == "/models":
+                try:
+                    models = list_models(config)
+                except Exception as exc:
+                    return f"Could not list models from {config.base_url}: {exc}"
+                if not models:
+                    return "The API returned no models."
+                lines = [f"Models from {config.base_url} ({len(models)}):"]
+                lines += [f"- {name}" + (" (current)" if name == config.model else "") for name in models[:100]]
+                return "\n".join(lines)
+            if command == "/providers":
+                return describe_providers(config)
+            if command == "/provider":
+                if not arg:
+                    return describe_providers(config)
+                result = apply_profile(config, arg); _save_config(agent); return result
+            if command == "/connect":
+                parts = arg.split(None, 1)
+                profile = get_profile(parts[0]) if parts else None
+                if profile is None:
+                    return "Usage: /connect <provider> [api-key]. See /providers."
+                key = parts[1].strip() if len(parts) > 1 else ""
+                if profile.auth_type == "local":
+                    result = apply_profile(config, profile.name); _save_config(agent)
+                    return result + "\nLocal provider selected. Test with /ping or list models with /models."
+                if not key:
+                    lines = [f"Connect {profile.label} ({profile.auth_type})", profile.notes]
+                    if profile.auth_url:
+                        lines.append(f"Open: {profile.auth_url}")
+                    lines.append("Run /setup and choose this provider for the guided browser/key flow, or /connect " + profile.name + " <api-key>.")
+                    return "\n".join(line for line in lines if line)
+                apply_profile(config, profile.name); config.api_key = key
+                CredentialStore().set(profile.name, {"type": "api_key", "api_key": key}); _save_config(agent)
+                return f"Connected {profile.label}. Credential saved privately. Test with /ping, list models with /models."
+            if command == "/disconnect":
+                profile = get_profile(arg)
+                if profile is None:
+                    return "Usage: /disconnect <provider>"
+                removed = CredentialStore().delete(profile.name)
+                if getattr(config, "provider", "") == profile.name:
+                    config.api_key = ""; _save_config(agent)
+                return f"Disconnected {profile.label}." if removed else f"{profile.label} was not connected."
+            if command == "/fallback":
+                if not arg:
+                    return f"Fallback model: {getattr(config, 'fallback_model', '') or '(none)'}"
+                config.fallback_model = "" if arg.lower() in {"none", "off", "clear"} else arg; _save_config(agent)
+                return f"Fallback model: {config.fallback_model or '(none)'}"
+            if command == "/session":
+                parts = arg.split(None, 1); action = parts[0].lower() if parts else "list"; rest = parts[1] if len(parts) > 1 else ""
+                index = SearchIndex()
+                if action == "search":
+                    index.rebuild(); return format_results(index.search(rest, kind="session"), rest)
+                if action == "export":
+                    fmt = "json" if rest.lower() == "json" else "md"
+                    session = {"title": "B3 session", "messages": list(agent.session.messages)}
+                    out = data_dir() / f"session-export.{fmt}"; out.parent.mkdir(parents=True, exist_ok=True)
+                    out.write_text(export_session(session, fmt), encoding="utf-8")
+                    return f"Exported {len(session['messages'])} messages to {out}"
+                counts = index.rebuild()
+                return f"Indexed {counts['sessions']} session file(s) and {counts['memory']} memory fact(s). Use /session search <words> or /session export."
+            if command == "/memory" and arg.lower().startswith("search"):
+                query = arg[6:].strip(); index = SearchIndex(); index.rebuild()
+                return format_results(index.search(query, kind="memory"), query)
+            if command == "/skill":
+                parts = arg.split(None, 1); action = parts[0].lower() if parts else ""; rest = parts[1] if len(parts) > 1 else ""
+                if action == "usage":
+                    return SkillUsage().summary()
+                if action in {"validate", "version"}:
+                    skills = agent.skills if isinstance(agent.skills, list) else []
+                    selected = [s for s in skills if not rest or s.name == rest]
+                    if not selected:
+                        return f"Skill not found: {rest}"
+                    lines = []
+                    for skill in selected:
+                        path = Path(getattr(skill, "path", "") or "")
+                        result = validate_skill(path) if str(path) else {"ok": False, "errors": ["no path"], "warnings": [], "name": skill.name, "version": "unversioned"}
+                        lines.append(format_validation(result) if action == "validate" else f"{skill.name}: version {result.get('version')}")
+                    return "\n".join(lines)
+                return None
+            if command == "/schedule":
+                scheduler = Scheduler(); parts = arg.split(None, 1); action = parts[0].lower() if parts else "list"; rest = parts[1] if len(parts) > 1 else ""
+                if action == "add":
+                    match = re.match(r"^(every\s+\d+\s*[mh]|daily\s+\d{1,2}:\d{2}|(?:\S+\s+){4}\S+)\s+(.+)$", rest, re.I | re.S)
+                    if not match:
+                        return "Usage: /schedule add daily 09:00 <prompt> | /schedule add every 2h <prompt>"
+                    try:
+                        job = scheduler.add(match.group(1), match.group(2))
+                    except ValueError as exc:
+                        return str(exc)
+                    return f"Scheduled {job['id']} [{job['schedule']}]: {job['prompt']}"
+                if action == "remove":
+                    return "Removed." if scheduler.remove(rest.strip()) else f"No scheduled task: {rest}"
+                if action in {"run-due", "run_due", "run"}:
+                    results = scheduler.run_due(lambda prompt: agent.handle(prompt))
+                    return "No scheduled tasks are due." if not results else "\n\n".join(f"[{r['id']}] {r['prompt']}\n{r['output'] or r['error']}" for r in results)
+                return scheduler.describe() + "\nRun due tasks with /schedule run-due or B3 --run-due."
+            if command == "/profile":
+                store = ProfileStore(); parts = arg.split(None, 1); action = parts[0].lower() if parts else "list"; rest = parts[1] if len(parts) > 1 else ""
+                if action == "create" and rest:
+                    return f"Created profile: {store.create(rest, config)} (API key not copied)"
+                if action in {"switch", "use"} and rest:
+                    if store.switch(rest, config) is None:
+                        return f"Profile not found: {rest}"
+                    _save_config(agent); return f"Switched to profile {rest}: model={config.model} base_url={config.base_url}"
+                return store.describe()
+            if command == "/persona":
+                store = ProfileStore()
+                if not arg:
+                    return f"Persona: {getattr(config, 'persona', 'default')}\nAvailable: " + ", ".join(sorted(store.personas()))
+                parts = arg.split(None, 1)
+                if parts[0].lower() == "set" and len(parts) > 1:
+                    name_text = parts[1].split(None, 1)
+                    if len(name_text) == 2:
+                        return f"Saved persona: {store.set_persona(name_text[0], name_text[1])}"
+                    return "Usage: /persona set <name> <instruction>"
+                text = store.persona_text(arg)
+                if text is None:
+                    return f"Persona not found: {arg}. Available: " + ", ".join(sorted(store.personas()))
+                config.persona = arg.strip().lower(); _save_config(agent)
+                return f"Persona set to {config.persona}." + (f" {text}" if text else "")
+            if command == "/mcp":
+                manager = _mcp(agent)
+                if arg.lower() == "tools":
+                    tools = manager.openai_tools()
+                    if not tools:
+                        return manager.describe()
+                    return "MCP tools:\n" + "\n".join(f"- {t['function']['name']}: {t['function'].get('description', '')}" for t in tools)
+                return manager.describe() + "\nList tools with /mcp tools."
+            if command == "/delegate":
+                return "Usage: /delegate <task>" if not arg else delegate(agent, arg)["result"]
+            if command == "/plugins":
+                manager = _plugins(agent); parts = arg.split(None, 1)
+                if parts and parts[0].lower() in {"enable", "disable"} and len(parts) > 1:
+                    name = parts[1].strip(); enabled = parse_enabled(getattr(config, "plugins_enabled", "") or "")
+                    if parts[0].lower() == "enable" and name not in enabled:
+                        enabled.append(name)
+                    if parts[0].lower() == "disable" and name in enabled:
+                        enabled.remove(name)
+                    config.plugins_enabled = ",".join(enabled); _save_config(agent)
+                    agent.plugin_manager = PluginManager(enabled=enabled)
+                    return PLUGIN_WARNING + f"\nEnabled plugins: {config.plugins_enabled or '(none)'}"
+                return manager.describe()
+            if command == "/gateway":
+                return gateway_status() if gateway_status else "Gateway unavailable." + " Start it with: B3 gateway"
+            return None
