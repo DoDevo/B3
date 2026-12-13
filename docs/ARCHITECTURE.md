@@ -105,7 +105,7 @@ Terminal
   user types a message (typing / shows slash-command suggestions)
     -> slash command?  handled by the CLI itself, for example
          /settings  /setup  /model  /ping  /memory  /skills  /learn
-         /lessons  /improve  /save  /sessions  /tools  /usage  /upgrade
+         /lessons  /improve  /save  /sessions  /skill  /usage  /upgrade
     -> plain message?  handed to the agent core
          prompt builder assembles:
            system instructions + device facts
@@ -161,7 +161,7 @@ These three components form B3's learning loop, kept deliberately simple:
 
 - **Memory** (`memory.py`) stores short, durable facts — preferences, project
   details, names — in `memory.json` in the data folder. Relevant facts are
-  recalled into the prompt; `/memory`, `/remember`, and `/forget` let the
+  recalled into the prompt; `/memory`, `/memory forget`, and `/remember` let the
   user inspect and control them.
 - **Skills** (`skills.py`) are `SKILL.md` playbooks: a name, a description of
   when to use it, and step-by-step guidance. Built-in skills ship in
