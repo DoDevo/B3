@@ -727,3 +727,123 @@ def transport_from_config(name: str, config: Dict[str, Any],
     return HttpTransport(url, headers=dict(config.get("headers") or {}),
                          timeout=float(config.get("timeout") or 30),
                          token_store=store, oauth=oauth, **kwargs)
+
+
+
+# ------------------------------------------------------- policy / resilience
+# Added after a file-by-file audit against the reference implementation:
+# per-server tool filtering with a trust gate, a circuit breaker, and
+# URL-mode elicitation were the uncovered pieces in this lane.
+
+import fnmatch as _fnmatch
+
+
+class ToolPolicy:
+    """Which tools of one MCP server may be exposed to the agent.
+
+    ``include``/``exclude`` are glob patterns over tool names; exclude
+    wins. When ``require_trust`` is set, nothing is exposed until the
+    server name is in ``trusted_servers`` (fail closed).
+    """
+
+    def __init__(self, include: Optional[List[str]] = None,
+                 exclude: Optional[List[str]] = None,
+                 require_trust: bool = False,
+                 trusted_servers: Optional[Iterable[str]] = None) -> None:
+        self.include = list(include or [])
+        self.exclude = list(exclude or [])
+        self.require_trust = require_trust
+        self.trusted_servers = set(trusted_servers or [])
+
+    def allows(self, server: str, tool: str) -> bool:
+        if self.require_trust and server not in self.trusted_servers:
+            return False
+        if any(_fnmatch.fnmatch(tool, pat) for pat in self.exclude):
+            return False
+        if self.include and not any(
+                _fnmatch.fnmatch(tool, pat) for pat in self.include):
+            return False
+        return True
+
+    def filter_tools(self, server: str,
+                     tools: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        return [t for t in tools
+                if self.allows(server, str(t.get("name") or ""))]
+
+
+class CircuitBreaker:
+    """Stop calling a failing server until a reset timeout passes."""
+
+    def __init__(self, threshold: int = 5, reset_seconds: float = 60.0,
+                 clock: Callable[[], float] = time.time) -> None:
+        self.threshold = max(1, threshold)
+        self.reset_seconds = reset_seconds
+        self.clock = clock
+        self.failures = 0
+        self.opened_at = 0.0
+
+    @property
+    def is_open(self) -> bool:
+        if self.failures < self.threshold:
+            return False
+        if self.clock() - self.opened_at >= self.reset_seconds:
+            self.failures = 0  # half-open: allow one trial call
+            return False
+        return True
+
+    def record_success(self) -> None:
+        self.failures = 0
+
+    def record_failure(self) -> None:
+        self.failures += 1
+        if self.failures >= self.threshold:
+            self.opened_at = self.clock()
+
+    def call(self, fn: Callable[[], Any]) -> Any:
+        if self.is_open:
+            raise ParkedError(max(0.0, self.reset_seconds
+                                  - (self.clock() - self.opened_at)))
+        try:
+            result = fn()
+        except Exception:
+            self.record_failure()
+            raise
+        self.record_success()
+        return result
+
+
+_handle_server_request_form = handle_server_request
+
+
+def handle_server_request(request, sampling=None, elicitation=None,
+                          roots=None):
+    """As before, plus URL-mode elicitation (no content is returned).
+
+    The URL must be https (or loopback http) and is only handed to the
+    caller's handler; without a handler the request is declined, so a
+    server can never make B3 open an arbitrary page by itself.
+    """
+    params = request.get("params") or {}
+    if request.get("method") == "elicitation/create" and \
+            params.get("mode") == "url":
+        req_id = request.get("id")
+        if elicitation is None:
+            return {"jsonrpc": "2.0", "id": req_id,
+                    "result": {"action": "decline"}}
+        url = str(params.get("url") or "")
+        try:
+            validate_server_url(url)
+        except ValueError as exc:
+            return _rpc_error(req_id, -32602, "bad elicitation URL: %s" % exc)
+        try:
+            result = elicitation(params) or {}
+        except Exception as exc:
+            return _rpc_error(req_id, -32603,
+                              "elicitation handler failed: %s" % exc)
+        action = result.get("action")
+        if action not in ("accept", "decline", "cancel"):
+            return _rpc_error(req_id, -32603, "elicitation action must be "
+                              "accept, decline or cancel")
+        return {"jsonrpc": "2.0", "id": req_id, "result": {"action": action}}
+    return _handle_server_request_form(request, sampling=sampling,
+                                       elicitation=elicitation, roots=roots)
