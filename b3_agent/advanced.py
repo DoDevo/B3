@@ -95,9 +95,9 @@ def _lane_command(agent, command, arg):
 
 
 def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
-        command = (command or "").lower(); arg = (arg or "").strip(); config = agent.config
-        if command in ("/soul", "/context", "/learn", "/proposals",
-                "/voice", "/speak", "/transcribe", "/browser", "/screenshot", "/eval", "/batch"):
+    command = (command or "").lower(); arg = (arg or "").strip(); config = agent.config
+    if command in ("/soul", "/context", "/learn", "/proposals",
+            "/voice", "/speak", "/transcribe", "/browser", "/screenshot", "/eval", "/batch"):
         return _lane_command(agent, command, arg)
     if command == "/catalog":
             lines = []
@@ -105,8 +105,8 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                 from .plugin_sources import discover_all
                 for item in discover_all():
                     text = str(item)
-                if not arg or arg.lower() in text.lower():
-                            lines.append(text)
+                    if not arg or arg.lower() in text.lower():
+                                lines.append(text)
             except Exception as error:
                   lines.append("Catalog discovery unavailable: " + str(error))
                 for skill in getattr(agent, "skills", []):
@@ -130,7 +130,7 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                     if arg:
                         agent.config.language = arg.split()[0]
                         _save_config(agent)
-                        from .i18n import get_translator
+        from .i18n import get_translator
         
                 agent.translator = get_translator(agent.config.language)
                 translator = getattr(agent, "translator", None)
