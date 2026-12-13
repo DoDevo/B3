@@ -1,12 +1,33 @@
 # B3 installer for Windows (PowerShell).
 # After this one-time install, open a new terminal and type B3.
-# No need to write py or python3 ever again.
-
+# Options: -Setup -SkipSetup -NoCompletions -Repair -Uninstall -Yes
+param(
+    [switch]$Setup, [switch]$SkipSetup, [switch]$NoCompletions,
+    [switch]$Repair, [switch]$Uninstall, [switch]$Yes
+)
 $ErrorActionPreference = "Stop"
 $B3Dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 Set-Location $B3Dir
+$BinDir = Join-Path $env:USERPROFILE ".local\bin"
+$Marker = "# B3 completion (added by B3 installer)"
+Write-Host "Detected device: Windows terminal ($env:PROCESSOR_ARCHITECTURE)"
 
-Write-Host "Detected device: Windows terminal"
+if ($Uninstall) {
+    Remove-Item (Join-Path $BinDir "B3.cmd"), (Join-Path $BinDir "b3.cmd") -Force -ErrorAction SilentlyContinue
+    if (Test-Path $PROFILE) {
+        $kept = @(); $skipNext = $false
+        foreach ($line in Get-Content $PROFILE) {
+            if ($skipNext) { $skipNext = $false; continue }
+            if ($line -eq $Marker) { $skipNext = $true; continue }
+            $kept += $line
+        }
+        Set-Content -Path $PROFILE -Value $kept
+    }
+    Write-Host "B3 launchers and PowerShell completion removed."
+    Write-Host "Your clone ($B3Dir) and B3 data were kept; delete them manually if you want."
+    exit 0
+}
+if ($Repair) { Write-Host "Repairing B3 launchers, PATH and completion..." }
 
 function Find-Python {
     foreach ($candidate in @("py", "python", "python3")) {
@@ -14,55 +35,91 @@ function Find-Python {
         if ($found) {
             try {
                 $version = & $candidate --version 2>$null
-                if ($version -match "Python 3\.(1[0-9]|[2-9][0-9])") {
-                    return $candidate
-                }
-            } catch {
-                continue
-            }
+                if ($version -match "Python 3\.(1[0-9]|[2-9][0-9])") { return $candidate }
+                Write-Host "$candidate is too old ($version); B3 needs Python 3.10+."
+            } catch { continue }
         }
     }
     return $null
 }
+function Refresh-Path {
+    $env:Path = [Environment]::GetEnvironmentVariable("Path", "User") + ";" +
+        [Environment]::GetEnvironmentVariable("Path", "Machine")
+}
+function Install-WithWinget($Id, $Label) {
+    if (Get-Command winget -ErrorAction SilentlyContinue) {
+        Write-Host "$Label not found. Installing $Label with winget ($Id)..."
+        winget install -e --id $Id --accept-source-agreements --accept-package-agreements
+        Refresh-Path
+        return $true
+    }
+    Write-Host "winget is not available, so $Label cannot be installed automatically."
+    return $false
+}
 
 $Python = Find-Python
 if (-not $Python) {
-    Write-Host "Python 3.10+ not found. Installing with winget..."
-    winget install -e --id Python.Python.3.12 --accept-source-agreements --accept-package-agreements
-    $env:Path = [Environment]::GetEnvironmentVariable("Path", "User") + ";" +
-        [Environment]::GetEnvironmentVariable("Path", "Machine")
+    Install-WithWinget "Python.Python.3.12" "Python 3.10+" | Out-Null
     $Python = Find-Python
     if (-not $Python) {
-        Write-Host "Python was installed. Open a new terminal and run this installer again."
+        Write-Host "Python 3.10+ still not found. Install it from https://www.python.org/downloads/"
+        Write-Host "(tick 'Add python.exe to PATH'), open a new terminal, then run this installer again."
         exit 1
     }
 }
-
 Write-Host "Python: $(& $Python --version)"
 
-$BinDir = Join-Path $env:USERPROFILE ".local\bin"
+if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+    Install-WithWinget "Git.Git" "Git" | Out-Null
+    if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+        Write-Host "Note: Git still not found. B3 runs, but auto-upgrade needs Git (https://git-scm.com)."
+    }
+}
+
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
+$launcher = "@echo off`r`n$Python `"$B3Dir\b3.py`" %*`r`n"
+Set-Content -Path (Join-Path $BinDir "B3.cmd") -Value $launcher -Encoding ASCII -NoNewline
+Set-Content -Path (Join-Path $BinDir "b3.cmd") -Value $launcher -Encoding ASCII -NoNewline
+Write-Host "Launchers installed: $BinDir\B3.cmd and $BinDir\b3.cmd"
 
-foreach ($Name in @("b3", "B3")) {
-    $Launcher = Join-Path $BinDir "$Name.cmd"
-    @"
-@echo off
-"$Python" "$B3Dir\b3.py" %*
-"@ | Set-Content -Path $Launcher -Encoding ASCII
-    Write-Host "Launcher installed: $Launcher"
-}
-
-$UserPath = [Environment]::GetEnvironmentVariable("Path", "User")
-if ($UserPath -notlike "*$BinDir*") {
-    [Environment]::SetEnvironmentVariable("Path", "$UserPath;$BinDir", "User")
-    $env:Path = "$env:Path;$BinDir"
+$userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+if (($userPath -split ";") -notcontains $BinDir) {
+    $newPath = if ($userPath) { "$userPath;$BinDir" } else { $BinDir }
+    [Environment]::SetEnvironmentVariable("Path", $newPath, "User")
     Write-Host "Added $BinDir to your user PATH."
+} else { Write-Host "$BinDir is already on your user PATH." }
+if (($env:Path -split ";") -notcontains $BinDir) { $env:Path = "$env:Path;$BinDir" }
+
+if (-not $NoCompletions) {
+    $compFile = Join-Path $B3Dir "scripts\completions\b3.ps1"
+    if (Test-Path $compFile) {
+        $profileDir = Split-Path -Parent $PROFILE
+        if (-not (Test-Path $profileDir)) { New-Item -ItemType Directory -Force -Path $profileDir | Out-Null }
+        if (-not (Test-Path $PROFILE)) { New-Item -ItemType File -Force -Path $PROFILE | Out-Null }
+        if ((Get-Content $PROFILE -Raw -ErrorAction SilentlyContinue) -notmatch [regex]::Escape($Marker)) {
+            Add-Content -Path $PROFILE -Value "`n$Marker`n. `"$compFile`""
+            Write-Host "PowerShell completion enabled in $PROFILE"
+        } else { Write-Host "PowerShell completion already enabled." }
+        . $compFile
+    }
 }
 
-Write-Host "Running B3 self-check..."
-& $Python (Join-Path $B3Dir "b3.py") --check
+Write-Host "Verifying installation..."
+& (Join-Path $BinDir "B3.cmd") --no-upgrade --check
+if ($LASTEXITCODE -eq 0) { Write-Host "B3 self-check passed." }
+else { Write-Host "Warning: B3 --check reported a problem; run 'B3 doctor' for details." }
+
+$runSetup = $false
+if ($Setup) { $runSetup = $true }
+elif (-not $SkipSetup -and -not $Yes -and [Environment]::UserInteractive) {
+    $reply = Read-Host "Run B3 setup now? [Y/n]"
+    if ($reply -notin @("n", "N", "no", "NO")) { $runSetup = $true }
+}
+if ($runSetup) {
+    & (Join-Path $BinDir "B3.cmd") --no-upgrade setup
+    if ($LASTEXITCODE -ne 0) { Write-Host "Setup did not finish; run 'B3 setup' any time." }
+}
 
 Write-Host ""
-Write-Host "B3 is installed."
-Write-Host "Open a new terminal and type B3."
-Write-Host "First run goes straight into setup, then the chat screen."
+Write-Host "Done. Open a NEW terminal and just type:  B3"
+Write-Host "(Lowercase b3 works too. Repair: .\install.ps1 -Repair  Uninstall: .\install.ps1 -Uninstall)"
