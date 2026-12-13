@@ -38,7 +38,7 @@ not understand rather than guessing. `kind` is `skills` or `plugins`.
 | `version` | yes | Entry version, `MAJOR.MINOR.PATCH`. |
 | `source` | yes | `builtin` for entries shipped in this repository. Other values are reserved for installable entries. |
 | `path` | skills | Repository-relative path to the skill file, for example `skills/coding/SKILL.md`. |
-| `entrypoint` | plugins | Python module that provides the capability, for example `b3_agent.cron`. |
+| `entrypoint` | plugins | Python module that provides the capability, for example `b3_agent.scheduler`. |
 | `platforms` | yes | Any of `windows`, `linux`, `termux`. |
 | `requires_env` | yes | Environment variable names that must be set before use. Empty when none are needed. Names only — never put secret values in a catalog. |
 | `capabilities` | yes | Dotted capability names the entry provides or uses, for example `files.read`. |
