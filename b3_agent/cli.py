@@ -35,6 +35,29 @@ def _paint(text, code):
     return "\x1b[" + code + "m" + text + "\x1b[0m" if _color_enabled() else text
 
 
+def _deep_status(config):
+    lines = []
+    try:
+        from .render import Renderer
+        renderer = Renderer()
+        for method in ("status_line", "footer", "footer_hints"):
+            func = getattr(renderer, method, None)
+            if callable(func):
+                try:
+                    lines.append(str(func(config)))
+                except TypeError:
+                    lines.append(str(func()))
+    except Exception:
+        lines.append("B3 " + __version__ + " | " + config.model)
+        lines.append("/help commands | Ctrl+C cancel | Ctrl+D exit")
+    try:
+        from .home import migrate_legacy_data
+        migrate_legacy_data()
+    except Exception:
+        pass
+    return chr(10).join(line for line in lines if line)
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="b3",
