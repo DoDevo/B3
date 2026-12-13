@@ -1,0 +1,160 @@
+# Security scanning for B3.
+#
+# B3 is standard-library-only Python: there is no dependency tree to
+# audit in the usual sense, so this workflow focuses on what can
+# actually bite this repository:
+#
+#   secrets       gitleaks over the full history (provider API keys
+#                 are the crown jewels here; .env must never land)
+#   codeql        GitHub CodeQL for Python (injection, path traversal,
+#                 unsafe deserialization in agent/tool code)
+#   dependencies  proves pyproject still declares zero runtime
+#                 dependencies, then pip-audits the build/test
+#                 environment and any requirements files that appear
+#   static        bandit at medium+ severity/confidence, reported as
+#                 an artifact (non-blocking until a baseline exists)
+#   packaging     hadolint on the Dockerfile and `docker compose
+#                 config` validation for both compose files
+#
+# Runs on pushes to main, pull requests, weekly (so new CVEs and new
+# gitleaks/CodeQL rules surface even in quiet weeks), and manually.
+
+name: Security
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays 03:17 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  secrets:
+    name: Secret scanning (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # full history: a secret deleted in a later commit still leaked
+      - name: Scan for committed secrets
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+          GITLEAKS_ENABLE_SUMMARY: "true"
+
+  codeql:
+    name: CodeQL (Python)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@v3
+        with:
+          languages: python
+          build-mode: none
+      - name: Analyze
+        uses: github/codeql-action/analyze@v3
+        with:
+          category: "/language:python"
+
+  dependencies:
+    name: Dependency audit (pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Assert zero runtime dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import sys, tomllib
+          data = tomllib.load(open("pyproject.toml", "rb"))
+          deps = data["project"].get("dependencies", [])
+          print("runtime dependencies:", deps or "(none)")
+          print("build-system requires:", data["build-system"]["requires"])
+          if deps:
+              print("::warning::B3 gained runtime dependencies. "
+                    "Add them to flake.nix and docs/PACKAGING.md, and "
+                    "make sure the audit step below covers them.")
+          PY
+      - name: Audit installed environment and requirements files
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --upgrade pip pip-audit
+          # The environment audit covers pip/setuptools and the audit
+          # tooling itself; B3 ships no third-party code of its own.
+          pip-audit --strict --desc
+          shopt -s nullglob
+          for req in requirements*.txt */requirements*.txt; do
+            echo "Auditing $req"
+            pip-audit --strict --desc -r "$req"
+          done
+
+  static:
+    name: Static analysis (bandit, report-only)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Byte-compile all sources
+        run: python -m compileall -q b3.py b3_agent tests
+      - name: Run bandit (medium and above)
+        shell: bash
+        run: |
+          python -m pip install --upgrade bandit
+          set +e
+          bandit -r b3_agent b3.py -ll -ii -f txt -o bandit-report.txt
+          code=$?
+          set -e
+          cat bandit-report.txt || true
+          if [ "$code" -gt 1 ]; then
+            echo "::error::bandit itself failed with exit code $code"
+            exit "$code"
+          fi
+          if [ "$code" -eq 1 ]; then
+            echo "::warning::bandit found medium+ issues; see the bandit-report artifact. Non-blocking until a baseline is agreed."
+          fi
+      - name: Upload bandit report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bandit-report
+          path: bandit-report.txt
+          if-no-files-found: ignore
+          retention-days: 14
+
+  packaging:
+    name: Packaging checks (hadolint + compose)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint the Dockerfile
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+          failure-threshold: error
+      - name: Validate compose files
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.windows.yml config --quiet
