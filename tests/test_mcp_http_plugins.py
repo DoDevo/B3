@@ -382,3 +382,71 @@ class PluginSourceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class AuditAdditionTests(unittest.TestCase):
+    def test_tool_policy_trust_and_globs(self):
+        from b3_agent.mcp_http import ToolPolicy
+        policy = ToolPolicy(include=["read_*", "search"],
+                            exclude=["read_secret*"],
+                            require_trust=True, trusted_servers=["demo"])
+        self.assertFalse(policy.allows("other", "search"))
+        self.assertTrue(policy.allows("demo", "read_file"))
+        self.assertFalse(policy.allows("demo", "read_secret_key"))
+        self.assertFalse(policy.allows("demo", "delete_file"))
+        tools = [{"name": "search"}, {"name": "delete_file"}]
+        self.assertEqual(policy.filter_tools("demo", tools),
+                         [{"name": "search"}])
+
+    def test_circuit_breaker_opens_and_recovers(self):
+        from b3_agent.mcp_http import CircuitBreaker
+        now = [1000.0]
+        breaker = CircuitBreaker(threshold=2, reset_seconds=30,
+                                 clock=lambda: now[0])
+
+        def boom():
+            raise RuntimeError("down")
+
+        for _ in range(2):
+            with self.assertRaises(RuntimeError):
+                breaker.call(boom)
+        self.assertTrue(breaker.is_open)
+        with self.assertRaises(ParkedError):
+            breaker.call(lambda: "never")
+        now[0] += 31
+        self.assertEqual(breaker.call(lambda: "back"), "back")
+        self.assertFalse(breaker.is_open)
+
+    def test_url_mode_elicitation(self):
+        request = {"id": 9, "method": "elicitation/create",
+                   "params": {"mode": "url", "message": "Authorize",
+                              "url": "https://auth.example/consent",
+                              "elicitationId": "e-1"}}
+        self.assertEqual(handle_server_request(request)["result"],
+                         {"action": "decline"})
+        accepted = handle_server_request(
+            request, elicitation=lambda p: {"action": "accept"})
+        self.assertEqual(accepted["result"], {"action": "accept"})
+        bad = dict(request, params=dict(request["params"],
+                                        url="http://evil.example/x"))
+        reply = handle_server_request(
+            bad, elicitation=lambda p: {"action": "accept"})
+        self.assertIn("error", reply)
+
+    def test_plugin_state_persists_and_only_disables(self):
+        from b3_agent.plugin_sources import PluginState
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "state.json"
+            state = PluginState(path)
+            state.set_enabled("demo", False)
+            reloaded = PluginState(path)
+            self.assertFalse(reloaded.is_enabled("demo"))
+            sources = {"demo": PluginSource(name="demo", kind="user"),
+                       "keep": PluginSource(name="keep", kind="user",
+                                            enabled=False, error="bad")}
+            reloaded.apply(sources)
+            self.assertFalse(sources["demo"].enabled)
+            self.assertEqual(sources["keep"].error, "bad")
+            reloaded.set_enabled("demo", True)
+            self.assertTrue(PluginState(path).is_enabled("demo"))
