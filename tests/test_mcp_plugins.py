@@ -46,7 +46,7 @@ class FakeTransport:
             text = payload["params"]["arguments"].get("text", "")
             result = {"content": [{"type": "text", "text": f"echo:{text}"}]}
         else:
-            result = {}
+            result = {"resources": [{"uri": "demo://a"}], "contents": [{"text": "resource text"}], "prompts": [{"name": "greet"}], "messages": []}
         return {"jsonrpc": "2.0", "id": payload["id"], "result": result}
 
 
@@ -275,6 +275,41 @@ class PluginTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError):
                 PluginManager(Path(tmp)).enable("missing")
+
+
+if __name__ == "__main__":
+    pass
+class McpResourcesPromptsTests(unittest.TestCase):
+    def test_resources_prompts_and_ping(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            write_mcp_config(tmp, {"servers": {"demo": {"command": "fake"}}})
+            manager = McpManager(
+                Path(tmp),
+                transport_factory=lambda name, cfg: FakeTransport())
+            self.assertTrue(manager.ping("demo"))
+            self.assertEqual(manager.list_resources("demo"),
+                             [{"uri": "demo://a"}])
+            self.assertEqual(manager.read_resource("demo", "demo://a"),
+                             "resource text")
+            self.assertEqual(manager.list_prompts("demo"),
+                             [{"name": "greet"}])
+            self.assertIn("messages", manager.get_prompt("demo", "greet"))
+            self.assertEqual(manager.list_resources("missing"), [])
+
+
+class PluginHooksTests(unittest.TestCase):
+    def test_hooks_run_only_when_enabled(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            make_plugin(tmp, "hooky", {"name": "hooky"},
+                        "HOOKS = {'on_message': lambda text='': 'saw:' + text}\n")
+            manager = PluginManager(Path(tmp))
+            self.assertEqual(manager.run_hooks("on_message", text="hi"), [])
+            manager.enable("hooky")
+            manager.load()
+            self.assertEqual(manager.run_hooks("on_message", text="hi"),
+                             ["saw:hi"])
+
+
 
 
 if __name__ == "__main__":
