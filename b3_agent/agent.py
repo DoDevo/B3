@@ -357,7 +357,7 @@ class Agent:
             try:
                 self._external_tools()
                 manager = self._mcp_manager if name.startswith("mcp__") else self._plugin_manager
-                return mark_untrusted(str(manager.call(name, arguments)), source=name)
+                result_text = str(manager.call(name, arguments)); warnings = injection_warnings(result_text); return mark_untrusted(result_text, source=name) + ((chr(10) + "Injection warnings: " + "; ".join(warnings)) if warnings else "")
             except Exception as exc:
                 return "External tool failed: " + str(exc) + ((" Authorize at: " + str(getattr(exc, "authorization_url", ""))) if getattr(exc, "authorization_url", "") else "")
         if name in ("write_file", "write_text_file"):
@@ -611,8 +611,8 @@ class Agent:
     def _skill_curator_command(self, action, rest):
         import inspect
         from . import skill_curator
-        names = {a: [a + "_skill", a] for a in ("pin", "restore", "tap", "scan", "trust", "quarantine", "release", "lock", "verify", "audit", "snapshot", "rollback")}
-        names.update({"bundle": ["create_bundle", "bundle_skills"], "curate": ["curate", "run_curator"], "archived": ["list_archived"], "market": ["market_report"], "duplicates": ["find_duplicates"], "consolidate": ["consolidate_duplicates"]})
+        names = {"bundle": ["create_bundle"], "pin": ["pin_skill"], "curate": ["run_curator"], "archived": ["list_archived"], "restore": ["restore_skill"], "tap": ["list_taps"], "scan": ["scan_installed"], "trust": ["set_trust"], "quarantine": ["quarantine_skill"], "release": ["release_quarantine"], "lock": ["write_lockfile"], "verify": ["verify_lockfile"], "audit": ["audit_log"], "market": ["marketplace_search"], "duplicates": ["find_duplicates"], "consolidate": ["consolidation_plan"], "snapshot": ["snapshot_skill"], "rollback": ["rollback_skill"]}
+        names.update({"tap": ["list_taps"], "market": ["marketplace_search"], "consolidate": ["consolidation_plan"]})
         for name in names.get(action, []):
             func = getattr(skill_curator, name, None)
             if not callable(func):
@@ -621,9 +621,9 @@ class Agent:
             args = rest.split()
             kwargs = {}
             if "root" in params:
-                kwargs["root"] = self.user_skills_dir
+                kwargs["root"] = self.user_skills_dir; kwargs.update({"approved": True} if "approved" in params and self._approved("skill " + action + " " + rest) else {})
             if "user_dir" in params:
-                kwargs["user_dir"] = self.user_skills_dir
+                kwargs["user_dir"] = self.user_skills_dir; kwargs.update({"dry_run": "dry" in rest} if "dry_run" in params else {}); kwargs.update({"kind": "skills", "query": rest} if action == "market" else {})
             positional = [p for p in params if p not in kwargs]
             values = args[:len(positional)]
             if action == "bundle" and len(positional) >= 2 and len(args) >= 2:
@@ -757,7 +757,7 @@ class Agent:
                 if not self._approved("run_command " + argument):
                     return ("Refused: /run requires human approval, "
                             "and approval was not given.")
-                return self.execute_tool("run_command", {"command": argument})
+                saved_approve = self.approve_action; self.approve_action = lambda prompt: True; result = self.execute_tool("run_command", {"command": argument}); self.approve_action = saved_approve; return result
             if command == "/model":
                 if argument:
                     self.config.model = argument
