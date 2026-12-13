@@ -1,35 +1,45 @@
 """The B3 agent: one-screen terminal chat that also does work.
 
 Normal messages go to the configured API with tool calling enabled.
-The model can read/write files, list folders, run approved commands,
-calculate, and inspect the system, all inside the same terminal.
+The model can read/write files, run approved commands, remember and
+recall facts, and load skills, all inside the same terminal.
 """
 
 from __future__ import annotations
 
 import json
 from datetime import datetime
+from pathlib import Path
 
 from .client import APIClient, APIError
 from .config import SETUP_TEXT, Config
+from .memory import MemoryStore
 from .platform_detect import describe as describe_platform
+from .self_improve import (
+    apply_improvement, list_lessons, proposal_text,
+    propose_improvement, record_lesson)
 from .session import Session
+from .skills import find_skill, load_skills, rollback_skill
 from .tools import (
-    calculate,
-    list_directory,
-    read_text_file,
-    run_command,
-    system_info,
-    write_text_file,
-)
+    calculate, list_directory, read_text_file, run_command,
+    system_info, write_text_file)
 
-# Central command registry: /help and slash suggestions share this list.
 COMMANDS = [
     ("/help", "Show this help"),
-    ("/settings", "Basic settings menu (base URL, model, streaming)"),
+    ("/settings", "Settings menu (model, streaming, memory, upgrade)"),
     ("/setup", "Model setup wizard with connection test"),
     ("/model", "Show or change the model: /model <name>"),
     ("/ping", "Test the API connection"),
+    ("/upgrade", "Update B3 from GitHub now"),
+    ("/update", "Alias for /upgrade"),
+    ("/version", "Show B3 version and commit"),
+    ("/remember", "Remember a fact: /remember <text>"),
+    ("/memory", "List/search/forget/export long-term memory"),
+    ("/skills", "List available skills"),
+    ("/skill", "Activate a skill: /skill <name> or /skill off"),
+    ("/learn", "Save a lesson: /learn <text>"),
+    ("/lessons", "List recent lessons"),
+    ("/improve", "Self-review: propose memory/skill improvements"),
     ("/config", "Show configuration (API key is masked)"),
     ("/time", "Show the current date and time"),
     ("/calc", "Calculate: /calc 2+3*4"),
@@ -49,9 +59,8 @@ def help_text():
     lines = ["Commands (type / to see suggestions):"]
     for name, description in COMMANDS:
         lines.append("  " + name.ljust(12) + description)
-    lines.append(
-        "Anything else: just type naturally and B3 will do the work "
-        "here, using tools when needed.")
+    lines.append("Anything else: just type naturally and B3 will do "
+                 "the work here, using tools when needed.")
     return "\n".join(lines)
 
 
@@ -60,18 +69,10 @@ MAX_TOOL_STEPS = 10
 
 
 def _tool(name, description, properties, required):
-    return {
-        "type": "function",
-        "function": {
-            "name": name,
-            "description": description,
-            "parameters": {
-                "type": "object",
-                "properties": properties,
-                "required": required,
-            },
-        },
-    }
+    return {"type": "function", "function": {
+        "name": name, "description": description,
+        "parameters": {"type": "object", "properties": properties,
+                       "required": required}}}
 
 
 def _string(description):
@@ -83,8 +84,7 @@ TOOL_SCHEMAS = [
           {"path": _string("File path")}, ["path"]),
     _tool("write_file", "Write a text file (needs user approval)",
           {"path": _string("File path"),
-           "content": _string("Full file content")},
-          ["path", "content"]),
+           "content": _string("Full file content")}, ["path", "content"]),
     _tool("list_dir", "List a directory",
           {"path": _string("Directory path, default .")}, []),
     _tool("run_command", "Run a shell command (needs user approval)",
@@ -92,31 +92,74 @@ TOOL_SCHEMAS = [
     _tool("calculate", "Calculate a maths expression",
           {"expression": _string("Expression like 2+3*4")}, ["expression"]),
     _tool("system_info", "Device and system information", {}, []),
+    _tool("remember", "Save a fact/preference to long-term memory",
+          {"text": _string("Fact to remember")}, ["text"]),
+    _tool("recall", "Search long-term memory",
+          {"query": _string("Search words")}, ["query"]),
+    _tool("forget", "Forget a memory by id",
+          {"id": {"type": "integer", "description": "Memory id"}}, ["id"]),
+    _tool("load_skill", "Load a skill's instructions by name",
+          {"name": _string("Skill name")}, ["name"]),
 ]
 
 
 class Agent:
     def __init__(self, config=None, client=None, session=None,
-                 approve_run=None, approve_action=None):
+                 approve_run=None, approve_action=None,
+                 memory_store=None, skills=None, user_skills_dir=None):
         self.config = config or Config.from_env()
         self.client = client or APIClient(self.config)
         self.session = session or Session()
         self.approve_run = approve_run
         self.approve_action = approve_action or approve_run
+        self.user_skills_dir = user_skills_dir
         self._tool_fallback_noted = False
+        if self.config.memory_enabled:
+            self.memory = memory_store or MemoryStore()
+        else:
+            self.memory = memory_store
+        if self.config.skills_enabled:
+            self.skills = skills if skills is not None else load_skills(
+                user_dir=user_skills_dir)
+        else:
+            self.skills = skills or []
+        self.active_skill = None
         if not any(m.get("role") == "system" for m in self.session.messages):
             self.session.messages.insert(
                 0, {"role": "system", "content": self.config.system_prompt})
+        self._refresh_system_context()
 
-    # -- approval ------------------------------------------------------
+    @property
+    def memory_count(self):
+        return len(self.memory) if self.memory is not None else 0
+
+    def _refresh_system_context(self, query=""):
+        parts = [self.config.system_prompt]
+        if self.config.memory_enabled and self.memory is not None:
+            context = self.memory.context_text(query=query)
+            if context:
+                parts.append(context)
+        if self.config.skills_enabled and self.skills:
+            listing = ", ".join(
+                skill.name + " (" + skill.description + ")"
+                for skill in self.skills)
+            parts.append("Available skills (use load_skill when a task "
+                         "matches): " + listing)
+        if self.active_skill is not None:
+            parts.append(self.active_skill.context_text())
+        content = "\n\n".join(parts)
+        for message in self.session.messages:
+            if message.get("role") == "system":
+                message["content"] = content
+                return
+        self.session.messages.insert(0, {"role": "system", "content": content})
+
     def _approved(self, description):
         if self.approve_action is None:
             return False
         return bool(self.approve_action(description))
 
-    # -- tools -----------------------------------------------------------
     def execute_tool(self, name, arguments):
-        """Execute one tool call; write/run always need approval."""
         args = arguments or {}
         try:
             if name == "read_file":
@@ -127,12 +170,35 @@ class Agent:
                 return str(calculate(args.get("expression", "")))
             if name == "system_info":
                 return system_info()
+            if name == "remember":
+                if not self.config.memory_enabled or self.memory is None:
+                    return "Memory is turned off in /settings."
+                entry = self.memory.add(args.get("text", ""))
+                return "Remembered #" + str(entry.id) + ": " + entry.text
+            if name == "recall":
+                if self.memory is None:
+                    return "Memory is turned off in /settings."
+                found = self.memory.search(args.get("query", ""))
+                if not found:
+                    return "No matching memories."
+                return "\n".join(entry.describe() for entry in found)
+            if name == "forget":
+                if self.memory is None:
+                    return "Memory is turned off in /settings."
+                return ("Forgotten." if self.memory.forget(args.get("id"))
+                        else "No memory with that id.")
+            if name == "load_skill":
+                skill = find_skill(args.get("name", ""), self.skills)
+                if skill is None:
+                    return "No skill named " + str(args.get("name"))
+                self.active_skill = skill
+                self._refresh_system_context()
+                return skill.context_text()
             if name == "write_file":
                 path = args.get("path", "")
                 content = args.get("content", "")
-                description = (
-                    "write_file " + str(path) + " ("
-                    + str(len(str(content))) + " characters)")
+                description = ("write_file " + str(path) + " ("
+                               + str(len(str(content))) + " characters)")
                 if not self._approved(description):
                     return "Refused: user did not approve writing " + str(path)
                 return write_text_file(path, content)
@@ -147,12 +213,10 @@ class Agent:
 
     @staticmethod
     def _tool_summary(name, args):
-        detail = (
-            args.get("path") or args.get("command")
-            or args.get("expression") or "")
+        detail = (args.get("path") or args.get("command")
+                  or args.get("expression") or args.get("name") or "")
         return (name + " " + str(detail)).strip()
 
-    # -- chat with tool loop --------------------------------------------
     def handle(self, message, on_status=None):
         text = (message or "").strip()
         if not text:
@@ -161,6 +225,7 @@ class Agent:
             return self._command(text)
         if not self.config.has_api_key:
             return SETUP_TEXT
+        self._refresh_system_context(query=text)
         status_lines = []
 
         def status(line):
@@ -168,8 +233,7 @@ class Agent:
             if on_status is not None:
                 on_status(line)
 
-        messages = self.session.messages + [
-            {"role": "user", "content": text}]
+        messages = self.session.messages + [{"role": "user", "content": text}]
         final = ""
         for _step in range(MAX_TOOL_STEPS + 1):
             try:
@@ -177,9 +241,8 @@ class Agent:
             except APIError as error:
                 if "tool" in str(error).lower():
                     if not self._tool_fallback_noted:
-                        status(
-                            "Note: this model/API does not support tools; "
-                            "using plain chat.")
+                        status("Note: this model/API does not support tools; "
+                               "using plain chat.")
                         self._tool_fallback_noted = True
                     try:
                         result = self.client.chat(messages)
@@ -209,19 +272,14 @@ class Agent:
                     args = raw_args
                 status("⚙ " + self._tool_summary(name, args))
                 output = self.execute_tool(name, args)
-                if output.startswith("Refused"):
-                    status("✗ " + output)
-                else:
-                    status("✓ done")
-                messages.append({
-                    "role": "tool",
-                    "tool_call_id": call.get("id", name),
-                    "content": str(output)[:8000],
-                })
+                status("✗ " + output if output.startswith("Refused")
+                       else "✓ done")
+                messages.append({"role": "tool",
+                                 "tool_call_id": call.get("id", name),
+                                 "content": str(output)[:8000]})
         else:
-            final = (
-                "Stopped after " + str(MAX_TOOL_STEPS)
-                + " tool steps. Ask me to continue if needed.")
+            final = ("Stopped after " + str(MAX_TOOL_STEPS)
+                     + " tool steps. Ask me to continue if needed.")
         self.session.add("user", text)
         self.session.add("assistant", final)
         if status_lines and on_status is None:
@@ -229,7 +287,6 @@ class Agent:
         return final
 
     def stream(self, message):
-        """Yield reply pieces for plain streaming chat."""
         text = (message or "").strip()
         if not text or text.startswith("/"):
             reply = self.handle(text)
@@ -239,8 +296,8 @@ class Agent:
         if not self.config.has_api_key:
             yield SETUP_TEXT
             return
-        outgoing = self.session.messages + [
-            {"role": "user", "content": text}]
+        self._refresh_system_context(query=text)
+        outgoing = self.session.messages + [{"role": "user", "content": text}]
         pieces = []
         try:
             for piece in self.client.stream_chat(outgoing):
@@ -252,7 +309,63 @@ class Agent:
         self.session.add("user", text)
         self.session.add("assistant", "".join(pieces))
 
-    # -- slash commands ---------------------------------------------------
+    def _memory_command(self, argument):
+        if not self.config.memory_enabled or self.memory is None:
+            return "Memory is turned off. Turn it on in /settings."
+        parts = argument.split(maxsplit=1)
+        action = parts[0].lower() if parts else "list"
+        rest = parts[1].strip() if len(parts) > 1 else ""
+        if action in ("list", ""):
+            entries = self.memory.list(limit=20)
+            if not entries:
+                return "No memories yet. Use /remember <text>."
+            return "\n".join(entry.describe() for entry in entries)
+        if action == "search":
+            found = self.memory.search(rest)
+            return ("\n".join(entry.describe() for entry in found)
+                    if found else "No matching memories.")
+        if action == "forget":
+            return ("Forgotten #" + rest if self.memory.forget(rest)
+                    else "No memory with id " + rest)
+        if action == "clear":
+            if not self._approved("clear all B3 memory"):
+                return "Memory not cleared (no confirmation)."
+            return "Cleared " + str(self.memory.clear()) + " memories."
+        if action == "export":
+            markdown = self.memory.export_markdown()
+            target = Path("b3-memory.md")
+            try:
+                target.write_text(markdown, encoding="utf-8")
+                return markdown + "\nSaved to " + str(target.resolve())
+            except OSError:
+                return markdown
+        return ("Usage: /memory, /memory search <words>, "
+                "/memory forget <id>, /memory clear, /memory export")
+
+    def _skill_command(self, argument):
+        if not self.config.skills_enabled:
+            return "Skills are turned off. Turn them on in /settings."
+        parts = argument.split(maxsplit=1)
+        if not parts:
+            return "Usage: /skill <name>, /skill off, /skill rollback <name>"
+        if parts[0].lower() == "off":
+            self.active_skill = None
+            self._refresh_system_context()
+            return "Skill deactivated."
+        if parts[0].lower() == "rollback":
+            name = parts[1].strip() if len(parts) > 1 else ""
+            if rollback_skill(name, user_dir=self.user_skills_dir):
+                self.skills = load_skills(user_dir=self.user_skills_dir)
+                return "Rolled back skill " + name + " to its previous version."
+            return "No previous version found for skill " + name
+        skill = find_skill(argument, self.skills)
+        if skill is None:
+            names = ", ".join(s.name for s in self.skills)
+            return "No skill named " + argument + ". Available: " + names
+        self.active_skill = skill
+        self._refresh_system_context()
+        return "Skill active: " + skill.name + " - " + skill.description
+
     def _command(self, text):
         parts = text.split(maxsplit=1)
         command = parts[0].lower()
@@ -260,10 +373,75 @@ class Agent:
         if command == "/help":
             return HELP_TEXT
         if command in ("/settings", "/setup"):
-            return (
-                "Use " + command + " inside the interactive b3 terminal "
-                "to change settings without leaving B3.\n"
-                + self.config.describe())
+            return ("Use " + command + " inside the interactive b3 "
+                    "terminal.\n" + self.config.describe())
+        if command in ("/upgrade", "/update"):
+            from .updater import run_upgrade
+            lines = []
+            result = run_upgrade(print_fn=lines.append, restart=False)
+            if result.get("status") == "updated":
+                lines.append("Restart B3 (/exit, then b3) to use "
+                             "the new version.")
+            return "\n".join(lines)
+        if command == "/version":
+            from .updater import version_text
+            return version_text()
+        if command == "/remember":
+            if not argument:
+                return "Usage: /remember <text>"
+            if not self.config.memory_enabled or self.memory is None:
+                return "Memory is turned off. Turn it on in /settings."
+            entry = self.memory.add(argument)
+            self._refresh_system_context()
+            return "✓ Remembered #" + str(entry.id) + ": " + entry.text
+        if command == "/memory":
+            return self._memory_command(argument)
+        if command == "/skills":
+            if not self.config.skills_enabled:
+                return "Skills are turned off. Turn them on in /settings."
+            if not self.skills:
+                return "No skills found."
+            lines = ["Available skills (/skill <name> to activate):"]
+            for skill in self.skills:
+                marker = " (active)" if skill is self.active_skill else ""
+                lines.append("  " + skill.describe() + marker)
+            return "\n".join(lines)
+        if command == "/skill":
+            return self._skill_command(argument)
+        if command == "/learn":
+            if not self.config.self_improve_enabled:
+                return "Self-improvement is off. Turn it on in /settings."
+            if not argument:
+                return "Usage: /learn <what worked / failed / next time>"
+            if self.memory is None:
+                return "Memory is turned off, so lessons cannot be saved."
+            entry = record_lesson(self.memory, argument)
+            return "✓ Lesson saved #" + str(entry.id)
+        if command == "/lessons":
+            if self.memory is None:
+                return "Memory is turned off."
+            lessons = list_lessons(self.memory)
+            if not lessons:
+                return "No lessons yet. Use /learn <text>."
+            return "\n".join(entry.describe() for entry in lessons)
+        if command == "/improve":
+            if not self.config.self_improve_enabled:
+                return "Self-improvement is off. Turn it on in /settings."
+            proposal = propose_improvement(
+                session=self.session, memory=self.memory, skills=self.skills)
+            text_out = proposal_text(proposal)
+            if self.approve_action is None:
+                return text_out + "\nNot saved (approval is required)."
+            saved = apply_improvement(
+                proposal, self.memory,
+                approve_fn=lambda _text: self._approved(
+                    "save this self-improvement proposal"),
+                user_skills_dir=self.user_skills_dir)
+            if saved:
+                self.skills = load_skills(user_dir=self.user_skills_dir)
+                return (text_out + "\n✓ Saved to memory and as user skill "
+                        + proposal["skill_name"] + ".")
+            return text_out + "\nNot saved."
         if command == "/ping":
             if not self.config.has_api_key:
                 return SETUP_TEXT
@@ -295,9 +473,8 @@ class Agent:
             if not argument:
                 return "Usage: /run <command>"
             if not self._approved("run_command " + argument):
-                return (
-                    "Refused: /run requires human approval, "
-                    "and approval was not given.")
+                return ("Refused: /run requires human approval, "
+                        "and approval was not given.")
             return run_command(argument)
         if command == "/model":
             if argument:
@@ -312,6 +489,7 @@ class Agent:
             return self.session.history_text()
         if command == "/clear":
             self.session.clear()
+            self._refresh_system_context()
             return "Conversation cleared."
         if command == "/save":
             target = self.session.save(argument or None)
