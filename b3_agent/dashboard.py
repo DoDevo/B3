@@ -190,7 +190,7 @@ def _session_summary(path: Path, raw: Any) -> Optional[dict[str, Any]]:
         if not preview and role == "user":
             preview = _clean_text(message.get("content"))
     title = _clean_text(raw.get("title") or raw.get("name") or preview, 90)
-    return {
+    return None if not (messages or total or raw.get("title") or raw.get("model")) else {
         "id": _clean_text(raw.get("id") or path.stem, 80),
         "title": title or path.stem,
         "model": _clean_text(raw.get("model") or "", 80),
@@ -592,13 +592,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def _send_html(self, status: int, text: str,
-                   query: Optional[Mapping[str, list[str]]] = None) -> None:
+                   query: Optional[Mapping[str, list[str]]] = None,                    extra: Optional[Mapping[str, str]] = None) -> None:
         self._send(status, text.encode("utf-8"), "text/html; charset=utf-8", query)
 
     def _send_json(self, status: int, payload: Any,
-                   query: Optional[Mapping[str, list[str]]] = None) -> None:
+                   query: Optional[Mapping[str, list[str]]] = None,                    extra: Optional[Mapping[str, str]] = None) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
-        self._send(status, body, "application/json; charset=utf-8", query)
+        self._send(status, body, "application/json; charset=utf-8", query, extra)
 
     # -- routes -----------------------------------------------------------
     def do_GET(self) -> None:
