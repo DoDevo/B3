@@ -193,7 +193,11 @@ class Agent:
         if not raw.strip():
             return True
         enabled = {part.strip() for part in raw.split(",") if part.strip()}
-        groups = {"files": {"read_text_file", "write_text_file", "list_directory"}, "shell": {"run_command"}, "memory": {"memory_save", "memory_recall"}, "skills": {"list_skills", "load_skill"}, "system": {"system_info", "calculate"}}
+        groups = {"files": {"read_text_file", "write_text_file",
+            "list_directory"}, "shell": {"run_command"},
+            "memory": {"memory_save", "memory_recall"},
+            "skills": {"list_skills", "load_skill"},
+            "system": {"system_info", "calculate"}}
         for group, names in groups.items():
             if name in names:
                 return group in enabled
@@ -215,7 +219,8 @@ class Agent:
         try:
             if self._plugin_manager is None:
                 from .plugins import PluginManager
-                enabled = [p.strip() for p in (getattr(self.config, "plugins_enabled", "") or "").split(",") if p.strip()]
+                raw = getattr(self.config, "plugins_enabled", "") or ""
+                enabled = [p.strip() for p in raw.split(",") if p.strip()]
                 try:
                     self._plugin_manager = PluginManager(enabled=enabled)
                 except TypeError:
@@ -234,7 +239,8 @@ class Agent:
         if name.startswith(("mcp__", "plugin__")):
             policy = getattr(self.config, "approval_policy", "ask-write-run")
             callback = getattr(self, "approve_action", None)
-            if needs_approval(policy, "run") and not (callable(callback) and callback("Run external tool " + name)):
+            approved = callable(callback) and callback("Run " + name)
+            if needs_approval(policy, "run") and not approved:
                 return "Cancelled by user."
             try:
                 self._external_tools()
@@ -477,7 +483,10 @@ class Agent:
         if advanced_result is not None:
             return advanced_result
         if command == "/help":
-            return HELP_TEXT + chr(10) + chr(10) + "Advanced commands:" + chr(10) + chr(1
+            known = {n for n, _ in COMMANDS}
+            extra = [n + " - " + d for n, d in all_commands()
+                if n not in known]
+            return HELP_TEXT + chr(10) + chr(10).join(extra)
         if command in ("/settings", "/setup"):
             return ("Use " + command + " inside the interactive b3 "
                     "terminal.\n" + self.config.describe())
