@@ -76,10 +76,10 @@ you will use most:
 | `/setup` | Run the provider setup again |
 | `/model <name>` | Switch model without restarting |
 | `/ping` | Test the real API connection |
-| `/tools` | See the tools B3 can use |
+| `/skill <name>` | Use a named skill for the next task |
 | `/memory` | View what B3 remembers about you |
 | `/remember <fact>` | Save a fact to memory |
-| `/forget <text>` | Remove a remembered fact |
+| `/memory forget <n>` | Remove a remembered fact |
 | `/skills` | List available skills |
 | `/learn` | Record a lesson from recent work |
 | `/lessons` | Review recorded lessons |
