@@ -124,7 +124,7 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                             from .backends import make_backend
         
                             agent.backend = make_backend(agent.config, approve=getattr(agent, "approve_action", None))
-                        except Exception as error:
+        except Exception as error:
                             return "Backend set to " + agent.config.backend + " but unavailable: " + str(error)
                     return "Backend: " + str(getattr(agent.config, "backend", "local")) + " (local/docker/ssh/modal/daytona/vercel/custom)"
                 if command == "/lang":
