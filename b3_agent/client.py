@@ -23,10 +23,12 @@ class APIError(Exception):
 
 @dataclass
 class ChatResult:
-    content: str
+    content: str = ""
     usage: dict = field(default_factory=dict)
     model: str = ""
     raw: dict = field(default_factory=dict)
+    tool_calls: list = field(default_factory=list)
+    message: dict = field(default_factory=dict)
 
 
 def parse_sse_line(line):
@@ -57,7 +59,15 @@ class APIClient:
     def __init__(self, config=None):
         self.config = config or Config.from_env()
 
-    def _payload(self, messages, stream=False):
+    def _headers(self):
+        return {
+            "Authorization": "Bearer " + self.config.api_key,
+            "Content-Type": "application/json",
+            "HTTP-Referer": "https://github.com/DoDevo/B3",
+            "X-Title": "B3",
+        }
+
+    def _payload(self, messages, stream=False, tools=None):
         payload = {
             "model": self.config.model,
             "messages": list(messages),
@@ -67,20 +77,19 @@ class APIClient:
             payload["max_tokens"] = self.config.max_tokens
         if stream:
             payload["stream"] = True
+        if tools:
+            payload["tools"] = tools
+            payload["tool_choice"] = "auto"
         return payload
 
-    def _request(self, messages, stream=False):
+    def _request(self, messages, stream=False, tools=None):
         if not self.config.has_api_key:
             raise APIError(SETUP_TEXT)
         return urllib.request.Request(
             self.config.chat_completions_url,
-            data=json.dumps(self._payload(messages, stream)).encode("utf-8"),
-            headers={
-                "Authorization": "Bearer " + self.config.api_key,
-                "Content-Type": "application/json",
-                "HTTP-Referer": "https://github.com/DoDevo/B3",
-                "X-Title": "B3",
-            },
+            data=json.dumps(
+                self._payload(messages, stream, tools)).encode("utf-8"),
+            headers=self._headers(),
             method="POST",
         )
 
@@ -106,20 +115,23 @@ class APIClient:
                 raise APIError("Network error: " + str(error))
         raise APIError("API request failed")
 
-    def chat(self, messages):
-        """Send messages and return a ChatResult with content and usage."""
-        request = self._request(messages)
+    def chat(self, messages, tools=None):
+        """Send messages; return content, usage, and any tool calls."""
+        request = self._request(messages, tools=tools)
         with self._open(request) as response:
             data = json.loads(response.read().decode("utf-8"))
         try:
-            content = data["choices"][0]["message"]["content"].strip()
-        except (KeyError, IndexError, TypeError, AttributeError):
+            message = data["choices"][0]["message"]
+        except (KeyError, IndexError, TypeError):
             raise APIError("Unexpected API response: " + str(data)[:300])
+        content = (message.get("content") or "").strip()
         return ChatResult(
             content=content,
             usage=data.get("usage") or {},
             model=data.get("model") or self.config.model,
             raw=data,
+            tool_calls=message.get("tool_calls") or [],
+            message=message,
         )
 
     def stream_chat(self, messages):
@@ -130,3 +142,23 @@ class APIClient:
                 piece = parse_sse_line(line)
                 if piece:
                     yield piece
+
+    def ping(self):
+        """Check the API connection via the /models endpoint.
+
+        Returns a short success message; raises APIError on failure.
+        """
+        if not self.config.has_api_key:
+            raise APIError(SETUP_TEXT)
+        request = urllib.request.Request(
+            self.config.models_url, headers=self._headers(), method="GET")
+        with self._open(request) as response:
+            body = response.read().decode("utf-8", "replace")
+        try:
+            data = json.loads(body)
+            count = len(data.get("data") or [])
+        except ValueError:
+            count = 0
+        if count:
+            return "Connected. " + str(count) + " models available."
+        return "Connected to " + self.config.base_url
