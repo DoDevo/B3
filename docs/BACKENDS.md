@@ -138,3 +138,25 @@ validates and returns the manifest without importing.
   ControlMaster); file sync still works there via rsync/scp.
 - The PTY session is a command channel with exact exit codes, not a
   full-screen terminal emulator for curses-style programs.
+
+
+## Audit mapping (Hermes terminal_backends, file by file)
+
+| Hermes area | B3 equivalent / status |
+| --- | --- |
+| backends.py, config.py | `backends.py`: factory, env config, approval, timeouts |
+| local.py, local_env_policy.py, env_passthrough.py, credential_files.py | `LocalBackend`, `scrub_env(allow=...)`, secret-file exclusion in distributions |
+| docker.py, docker_ownership.py | one-shot `DockerBackend`; reusable labelled `ContainerSession`, snapshots, `prune_orphan_containers` |
+| docker_mount_guard.py | `guard_mounts` (refuses `/`, home, credential dirs, docker.sock, relative paths) |
+| docker_egress.py | network off by default (`--network none`); no egress proxy (documented limit) |
+| ssh.py, file_sync.py, remote_common.py | `SSHBackend`, `SSHSession` ControlMaster + tracked cwd/env, rsync/scp `sync` |
+| environment.py, environment_* (foreground/output/processes/session_env/wait), fd_wait.py, streams.py, pty_query_responder.py | `ShellSession` PTY + marker exit codes, interrupt, `send_input`, `truncate_output`, `BackgroundRegistry` |
+| process_registry*.py | `BackgroundRegistry` start/poll/running/stop; no cross-restart checkpointing (documented limit) |
+| conformance.py | `backend_conformance` smoke check |
+| lifecycle.py, teardown_scope.py, terminal_scope.py, hosted_scope.py | session/container/SSH close, stop, close_master, prune |
+| path_utils.py, workspace_paths.py | profile dirs, mount guard, distribution path-traversal checks |
+| sudo.py, sudo_askpass.py | not built in: commands run unprivileged; approval hook is the gate (documented) |
+| device.py, macos_open.py | platform helpers outside this lane (no terminal-backend equivalent needed) |
+| daytona.py, modal.py, managed_modal.py, vercel_sandbox.py | unavailable: vendor SDK/account/billing, stdlib-only (raises with explanation) |
+| Singularity (external plugin in Hermes) | `SingularityBackend` via system apptainer/singularity |
+| Profiles/personas/distributions | `profiles.py` isolated dirs + persona-first prompt + rename/clone; `profile_dist.py` export/import/inspect/update without secrets |
