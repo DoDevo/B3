@@ -5,7 +5,8 @@
 # small: no package installation from PyPI, no supervisor, and no web
 # server. The source tree is copied explicitly (instead of `COPY . .`)
 # so a local .env, .git directory, or test fixtures can never be baked
-# into an image layer.
+# into an image layer. When a new runtime directory lands in the repo,
+# add it to the COPY list below (and to flake.nix).
 
 FROM python:3.12-slim-bookworm
 
@@ -19,10 +20,13 @@ LABEL org.opencontainers.image.title="B3" \
       org.opencontainers.image.revision="${VCS_REF}" \
       org.opencontainers.image.licenses="LicenseRef-Proprietary"
 
+# B3_AUTO_UPGRADE=0: the image is the version. Upgrading means pulling
+# a newer image, never mutating /app inside a running container.
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app \
-    HOME=/home/b3
+    HOME=/home/b3 \
+    B3_AUTO_UPGRADE=0
 
 # git and CA certificates are the only system tools the agent shell is
 # expected to need; everything else comes from the Python standard
@@ -42,10 +46,11 @@ COPY --chown=b3:b3 pyproject.toml README.md LICENSE b3.py ./
 COPY --chown=b3:b3 b3_agent ./b3_agent
 COPY --chown=b3:b3 skills ./skills
 COPY --chown=b3:b3 locales ./locales
+COPY --chown=b3:b3 catalog ./catalog
 
 # Both spellings work, matching the native installers. The wrappers go
-# through `python -m b3_agent` so the copied skills/ and locales/ trees
-# stay next to the code that reads them.
+# through `python -m b3_agent` so the copied skills/, locales/, and
+# catalog/ trees stay next to the code that reads them.
 RUN printf '#!/bin/sh\nexec python -m b3_agent "$@"\n' > /usr/local/bin/b3 \
  && cp /usr/local/bin/b3 /usr/local/bin/B3 \
  && chmod 0755 /usr/local/bin/b3 /usr/local/bin/B3 \
