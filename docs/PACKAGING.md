@@ -263,3 +263,71 @@ they need the owning lane or a maintainer decision:
   enforces this, but a bump script would prevent failed tags.
 - **Termux** has no Docker/Nix channel; the native installer remains
   the supported path there.
+
+
+## Corrections since first draft
+
+- **sdist exists.** Releases also ship `b3-X.Y.Z-sdist.tar.gz`
+  (renamed to avoid colliding with the source archive), built with
+  `python -m build --sdist`; `MANIFEST.in` makes it carry the
+  launcher, `skills/`, `locales/`, `catalog/`, installers, packaging
+  files, docs, and tests.
+- **`.dockerignore` exists**, plus `.hadolint.yaml` (ignores only
+  DL3008, with rationale), `.envrc` (`use flake` for direnv),
+  `.python-version` (`3.12`, the packaging target), and
+  `.github/dependabot.yml` (weekly GitHub Actions + Docker base,
+  monthly pip build-system). Review Docker base bumps against the
+  supported Python range before merging them.
+- **SBOM + signed checksums.** Releases include
+  `b3-X.Y.Z.spdx.json` and a cosign keyless signature/certificate
+  (`SHA256SUMS.txt.sig` / `.pem`, GitHub OIDC identity of
+  `release.yml`), verified inside the workflow. Verify locally with:
+
+  ```bash
+  cosign verify-blob --signature SHA256SUMS.txt.sig \
+    --certificate SHA256SUMS.txt.pem \
+    --certificate-identity-regexp 'https://github.com/DoDevo/B3/.github/workflows/release.yml@.*' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    SHA256SUMS.txt
+  sha256sum --check SHA256SUMS.txt
+  ```
+
+- **Multi-arch image.** GHCR publishes `linux/amd64` and
+  `linux/arm64` in one manifest.
+- **Nix modules.** The flake also provides `overlays.default`
+  (`pkgs.b3`), `nixosModules.default`, and
+  `homeManagerModules.default` (`programs.b3.enable = true;` installs
+  the package; no daemon, keys never enter the Nix store).
+- **Security workflow** additionally runs dependency review (PRs),
+  a real Docker build/smoke test asserting the image contains no
+  `.env`/`.git`, a Nix flake build/smoke test, and actionlint.
+
+## Hermes packaging audit (what was compared, and the verdict)
+
+This lane was audited file by file against the packaging/release
+surface of NousResearch/hermes-agent. Every item is either built
+above or listed here with the reason it does not apply to B3.
+
+| Hermes surface | B3 equivalent / reason |
+| --- | --- |
+| `Dockerfile` (supervised multi-service image) | `Dockerfile`: single-process CLI image; no supervisor, dashboard, or desktop sandbox because B3 ships none of those in a container |
+| `docker/` (s6 services, entrypoints, sandbox desktop) | Not applicable: one process, wrapper entrypoint in the Dockerfile; no s6/desktop |
+| `docker-compose.yml`, `docker-compose.windows.yml` | Both built; Windows is an override swapping the workspace mount |
+| `.dockerignore`, `.hadolint.yaml` | Built |
+| `flake.nix`, `flake.lock`, `nix/` (package, devShell, NixOS/home modules, overlays) | Single-file flake with package/app/devShell/checks/formatter/overlay/modules; `flake.lock` still to generate on a Nix machine |
+| `.envrc`, `.python-version` | Built |
+| `justfile` | Built (run/test/compile/wheel/docker/compose/nix recipes) |
+| `pm/` (dependency manager, lockfiles, native bundles) | Not applicable: zero runtime dependencies; guarded by the security workflow's zero-dependency assertion and `pip-audit` |
+| `scripts/release.py`, `scripts/releases/` | Tag-driven `release.yml` with version cross-checks; no claim/canary sequencer because B3 has one channel and no signed desktop bundles |
+| Workflows: `docker.yml` | Image build/smoke in `security.yml`, multi-arch publish in `release.yml` |
+| Workflows: `nix.yml` | Nix build/smoke job in `security.yml` |
+| Workflows: `codeql.yml`, `osv-scanner.yml` | CodeQL + gitleaks + pip-audit + dependency review in `security.yml` (no lockfile for OSV to scan) |
+| Workflows: `stable-release*.yml`, `canary-*.yml` | `release.yml` (stable + prerelease tags); no daily canary channel by design |
+| Workflows: desktop/bootstrap/install-e2e/windows bundle family | Not applicable: no desktop app, MSIX/DMG, or signed installer; native installers are another lane |
+| Workflows: `pm-bundle.yml`, `archive-inputs.yml` | Not applicable: no dependencies or pinned native inputs to bundle/archive |
+| Workflows: `sandbox-image.yml`, `docker-preview.yml` | Not applicable / deliberately not built: no desktop sandbox; PR preview publishing would need registry credentials and is a security decision for the maintainer |
+| Workflows: catalog/skills-index/deploy-site/docs monitors | Other lanes (catalog, skills, website) |
+| Workflows: `live-providers.yml` | Needs provider secrets and core test ownership; not packaging |
+| Workflows: `ci.yaml`, `tests*.yml`, `lint.yml`, `js-tests.yml`, `rust-tests.yml` | Existing `test.yml` (not edited by this lane); B3 has no JS/Rust |
+| Workflows: `repo-guards.yml`, `label-rerun.yml`, `ci-review-comment.yml` | Partially covered by actionlint/gitleaks; PR-comment automation is not packaging |
+| Dependabot | Built for Actions/Docker/pip |
