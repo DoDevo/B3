@@ -116,7 +116,7 @@ class PersistenceTests(unittest.TestCase):
                 self.assertEqual(len(db.get_messages("child")), 1)
                 self.assertEqual([s["id"] for s in db.ancestors("child")], ["root"])
                 self.assertEqual([s["id"] for s in db.descendants("root")], ["child"])
-                self.assertEqual(len(db.search_messages("persistence")), 1)
+                self.assertEqual(len(db.search_messages("persistence")), 2)  # root + fork copy
                 db.set_rule("tone", "be brief", priority=10)
                 db.set_rule("tone", "be warm", session_id="child", priority=1)
                 db.set_rule("off", "never", enabled=False)
