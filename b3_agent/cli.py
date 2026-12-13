@@ -1,7 +1,8 @@
 """Command-line interface for B3.
 
 Open a terminal, type `b3`, and everything happens in that one
-screen: setup, settings, slash suggestions, tool activity, results.
+screen: auto-upgrade, setup, settings, slash suggestions, memory,
+skills, tool activity, and results.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from .platform_detect import detect_platform
 from .prompt import Prompt, complete, filter_commands
 from .session import Session
 from .tools import calculate
+from .updater import auto_upgrade_check, run_upgrade, version_text
 
 
 def _color_enabled():
@@ -30,16 +32,20 @@ def _color_enabled():
 
 
 def _paint(text, code):
-    if _color_enabled():
-        return "\x1b[" + code + "m" + text + "\x1b[0m"
-    return text
+    return "\x1b[" + code + "m" + text + "\x1b[0m" if _color_enabled() else text
 
 
 def build_parser():
     parser = argparse.ArgumentParser(
-        prog="b3", description="B3 - AI agent for your terminal. Just type b3.")
+        prog="b3",
+        description="B3 - AI agent for your terminal. Just type b3. "
+                    "Use `b3 upgrade` to update immediately.")
     parser.add_argument("--version", action="version",
-                        version="B3 " + __version__)
+                        version=version_text())
+    parser.add_argument("--upgrade", action="store_true",
+                        help="fetch the latest B3 from GitHub and update")
+    parser.add_argument("--no-upgrade", action="store_true",
+                        help="skip the automatic upgrade check this run")
     parser.add_argument("--ask", metavar="MESSAGE",
                         help="ask the AI one question and exit")
     parser.add_argument("--check", action="store_true",
@@ -52,10 +58,8 @@ def build_parser():
     parser.add_argument("--temperature", type=float, metavar="VALUE")
     parser.add_argument("--system", metavar="PROMPT",
                         help="custom system prompt")
-    parser.add_argument("--stream", action="store_true", default=None,
-                        help="stream replies (default on in chat)")
-    parser.add_argument("--no-stream", dest="stream", action="store_false",
-                        help="do not stream replies")
+    parser.add_argument("--stream", action="store_true", default=None)
+    parser.add_argument("--no-stream", dest="stream", action="store_false")
     parser.add_argument("--continue", dest="continue_session",
                         action="store_true",
                         help="continue the saved session")
@@ -63,17 +67,15 @@ def build_parser():
 
 
 def self_check():
-    """Quick checks that need no API key. Returns 0 on success."""
     info = detect_platform()
-    empty_agent = Agent(config=Config(api_key=""))
+    empty_agent = Agent(config=Config(api_key="", memory_enabled=False))
     custom = Config(api_key="test", base_url="https://api.example.com/v1/")
     checks = [
         ("calculator", calculate("2+3*4") == 14),
         ("help command", "/calc" in empty_agent.handle("/help")),
         ("api key required", "API key" in empty_agent.handle("hello")),
         ("free default model", DEFAULT_MODEL == "openrouter/free"),
-        ("custom base url",
-         custom.chat_completions_url
+        ("custom base url", custom.chat_completions_url
          == "https://api.example.com/v1/chat/completions"),
         ("device detected", info.name in
          {"windows", "linux", "termux", "macos"}),
@@ -86,6 +88,7 @@ def self_check():
          empty_agent.execute_tool(
              "write_file", {"path": "x.txt", "content": "x"})
          .startswith("Refused")),
+        ("built-in skills", len(empty_agent.skills) >= 4),
     ]
     failed = False
     for name, ok in checks:
@@ -96,8 +99,6 @@ def self_check():
 
 
 class Spinner:
-    """Small thinking spinner; plain and silent when not a TTY."""
-
     def __init__(self, label="Thinking"):
         self.label = label
         self._stop = threading.Event()
@@ -112,9 +113,8 @@ class Spinner:
             frames = "⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"
             index = 0
             while not self._stop.is_set():
-                frame = frames[index % len(frames)]
-                sys.stdout.write(
-                    "\r" + _paint(frame + " " + self.label + "...", "2"))
+                sys.stdout.write("\r" + _paint(
+                    frames[index % len(frames)] + " " + self.label + "...", "2"))
                 sys.stdout.flush()
                 index += 1
                 self._stop.wait(0.08)
@@ -132,27 +132,29 @@ class Spinner:
         self._thread = None
 
 
-def banner(config, info=None, session=None):
+def banner(config, info=None, session=None, agent=None):
     info = info or detect_platform()
     host = urlparse(config.base_url).netloc or config.base_url
     usage = session.total_tokens if session else 0
+    memories = agent.memory_count if agent is not None else 0
+    skill = (agent.active_skill.name
+             if agent is not None and agent.active_skill else "none")
     title = "B3 v" + __version__ + " - AI agent for your terminal"
     status = (info.label + "  ·  " + config.model + "  ·  " + host
               + "  ·  " + str(usage) + " tokens")
+    status2 = (str(memories) + " memories loaded  ·  skill: " + skill
+               + "  ·  auto-upgrade "
+               + ("on" if config.auto_upgrade else "off"))
     hint = "Just type. / shows commands. /settings, /setup, /exit"
-    width = max(len(title), len(status), len(hint)) + 4
-    lines = [
-        "╭" + "─" * width + "╮",
-        "│  " + title.ljust(width - 2) + "│",
-        "│  " + status.ljust(width - 2) + "│",
-        "│  " + hint.ljust(width - 2) + "│",
-        "╰" + "─" * width + "╯",
-    ]
+    width = max(len(title), len(status), len(status2), len(hint)) + 4
+    lines = ["╭" + "─" * width + "╮"]
+    for line in (title, status, status2, hint):
+        lines.append("│  " + line.ljust(width - 2) + "│")
+    lines.append("╰" + "─" * width + "╯")
     return _paint("\n".join(lines), "1;36")
 
 
 def setup_wizard(config, input_fn=input, getpass_fn=getpass.getpass):
-    """Model setup inside the terminal, with a connection test."""
     print(_paint("B3 setup", "1;36"))
     print("Choose a provider:")
     print("  1  OpenRouter free (default) - https://openrouter.ai/keys")
@@ -161,25 +163,22 @@ def setup_wizard(config, input_fn=input, getpass_fn=getpass.getpass):
     try:
         choice = input_fn("Choice [1]: ").strip() or "1"
         if choice == "3":
-            base = "http://localhost:11434/v1"
-            model_default = "llama3.1"
+            base, model_default = "http://localhost:11434/v1", "llama3.1"
         elif choice == "2":
             base = input_fn("API base URL: ").strip()
             model_default = DEFAULT_MODEL
+            if not base:
+                print("No base URL given. Setup cancelled.")
+                return False
         else:
-            base = DEFAULT_BASE_URL
-            model_default = DEFAULT_MODEL
-        if choice == "2" and not base:
-            print("No base URL given. Setup cancelled.")
-            return False
+            base, model_default = DEFAULT_BASE_URL, DEFAULT_MODEL
         key = getpass_fn("Paste your API key (hidden): ").strip()
         if not key and choice == "3":
             key = "ollama"
         if not key:
             print(SETUP_TEXT)
             return False
-        model = input_fn(
-            "Model [Enter for " + model_default + "]: ").strip()
+        model = input_fn("Model [Enter for " + model_default + "]: ").strip()
     except (EOFError, KeyboardInterrupt):
         print()
         return False
@@ -192,7 +191,7 @@ def setup_wizard(config, input_fn=input, getpass_fn=getpass.getpass):
         print("✓ " + APIClient(config).ping())
     except APIError as error:
         print("✗ Connection test failed: " + str(error))
-        print("Settings were saved; fix them anytime with /settings or /setup.")
+        print("Settings saved; fix them with /settings or /setup.")
     return True
 
 
@@ -207,19 +206,25 @@ def ensure_api_key(config, input_fn=input, getpass_fn=getpass.getpass):
 
 
 def settings_menu(config, agent=None, input_fn=input):
-    """Basic settings inside the terminal; changes apply at once."""
+    def on_off(value):
+        return "on" if value else "off"
     while True:
         print(_paint("\nB3 settings", "1;36"))
-        print("  1  API base URL   " + config.base_url)
-        print("  2  Model          " + config.model)
-        print("  3  Temperature    " + str(config.temperature))
-        print("  4  Streaming      " + ("on" if config.stream else "off"))
-        print("  5  System prompt  " + config.system_prompt[:50] + "...")
-        print("  6  View full config")
+        print("  1  API base URL        " + config.base_url)
+        print("  2  Model               " + config.model)
+        print("  3  Temperature         " + str(config.temperature))
+        print("  4  Streaming           " + on_off(config.stream))
+        print("  5  Auto-upgrade        " + on_off(config.auto_upgrade))
+        print("  6  Memory              " + on_off(config.memory_enabled))
+        print("  7  Skills              " + on_off(config.skills_enabled))
+        print("  8  Self-improvement    "
+              + on_off(config.self_improve_enabled))
+        print("  9  System prompt       " + config.system_prompt[:40] + "...")
+        print(" 10  View full config")
         print("  0  Back to chat")
         try:
             choice = input_fn("Choose: ").strip()
-            if choice == "0" or choice == "":
+            if choice in ("0", ""):
                 return
             if choice == "1":
                 value = input_fn("API base URL: ").strip()
@@ -230,24 +235,29 @@ def settings_menu(config, agent=None, input_fn=input):
                 if value:
                     config.model = value
             elif choice == "3":
-                value = input_fn("Temperature (0-2): ").strip()
                 try:
-                    config.temperature = float(value)
+                    config.temperature = float(
+                        input_fn("Temperature (0-2): ").strip())
                 except ValueError:
                     print("Not a number; keeping " + str(config.temperature))
                     continue
             elif choice == "4":
                 config.stream = not config.stream
             elif choice == "5":
+                config.auto_upgrade = not config.auto_upgrade
+            elif choice == "6":
+                config.memory_enabled = not config.memory_enabled
+            elif choice == "7":
+                config.skills_enabled = not config.skills_enabled
+            elif choice == "8":
+                config.self_improve_enabled = not config.self_improve_enabled
+            elif choice == "9":
                 value = input_fn("System prompt: ").strip()
                 if value:
                     config.system_prompt = value
                     if agent is not None:
-                        for message in agent.session.messages:
-                            if message.get("role") == "system":
-                                message["content"] = value
-                                break
-            elif choice == "6":
+                        agent._refresh_system_context()
+            elif choice == "10":
                 print(config.describe())
                 continue
             else:
@@ -273,7 +283,10 @@ def _print_reply(text, stream):
         print(text + "\n")
 
 
-def chat(config, continue_session=False):
+def chat(config, continue_session=False, no_upgrade=False):
+    if not no_upgrade:
+        auto_upgrade_check(config=config, restart=True,
+                           self_check_fn=self_check)
     if not ensure_api_key(config):
         return 1
     session = Session.load() if continue_session else Session()
@@ -290,7 +303,7 @@ def chat(config, continue_session=False):
 
     agent = Agent(config=config, session=session, approve_action=approve)
     prompt = Prompt()
-    print(banner(config, session=session))
+    print(banner(config, session=session, agent=agent))
     print()
     while True:
         message = prompt.read_line("❯ ")
@@ -335,7 +348,16 @@ def chat(config, continue_session=False):
 
 
 def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0] in ("upgrade", "update"):
+        result = run_upgrade(restart=True, self_check_fn=self_check)
+        return 0 if result.get("status") in {
+            "updated", "up_to_date", "pip"} else 1
     args = build_parser().parse_args(argv)
+    if args.upgrade:
+        result = run_upgrade(restart=True, self_check_fn=self_check)
+        return 0 if result.get("status") in {
+            "updated", "up_to_date", "pip"} else 1
     if args.platform:
         print(describe_platform())
         return 0
@@ -360,7 +382,8 @@ def main(argv=None):
         reply = agent.handle(args.ask)
         print(reply)
         return 1 if reply.startswith("API error") else 0
-    return chat(config, continue_session=args.continue_session)
+    return chat(config, continue_session=args.continue_session,
+                no_upgrade=args.no_upgrade)
 
 
 if __name__ == "__main__":
