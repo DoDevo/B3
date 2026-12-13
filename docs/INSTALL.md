@@ -1,18 +1,46 @@
 # Installing B3
 
-B3 runs in the terminal you already have. After installing, open a **new**
-terminal window and just type:
+Install once with one line, then open a **new** terminal and just type:
 
 ```text
 B3
 ```
 
-Lowercase `b3` works too. You need Python 3.10 or newer and Git. B3 has no
-required third-party Python packages, so there is nothing else to install
-before first run. On first launch B3 walks you through setup (provider and
-API key); you can re-run it any time with `B3 setup`.
+Lowercase `b3` works too. B3 needs Python 3.10+ and Git; the installers
+check for them and install them where they safely can (winget on Windows,
+apt/dnf/pacman/apk on Linux, pkg on Termux, Homebrew on macOS). There are
+no required third-party Python packages. The installer verifies itself
+with `B3 --check`, enables shell completion, and offers to run setup
+(provider and API key); re-run setup any time with `B3 setup`.
 
-## Windows (PowerShell)
+## One-line install (recommended)
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/DoDevo/B3/main/scripts/bootstrap.ps1 | iex
+```
+
+**Linux, macOS, WSL, Android Termux:**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/DoDevo/B3/main/scripts/bootstrap.sh | bash
+```
+
+On Termux, install the basics first if curl is missing:
+`pkg install -y git python curl`, then run the one-liner.
+
+The bootstrap clones B3 into `~/B3` (Windows: `$HOME\B3`), or updates the
+existing clone, then runs the installer. To install somewhere else set
+`B3_DIR` first (PowerShell: `$env:B3_DIR = "D:\\B3"`). To skip the setup
+prompt: `curl ... | bash -s -- --skip-setup`, or on Windows set
+`$env:B3_SKIP_SETUP = "1"` before the one-liner.
+
+Then open a new terminal and type `B3`.
+
+## Install from a clone (alternative)
+
+**Windows PowerShell:**
 
 ```powershell
 git clone https://github.com/DoDevo/B3.git
@@ -20,16 +48,12 @@ cd B3
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-The installer checks for Python and Git, creates `B3.cmd` and `b3.cmd`
-launchers in `%USERPROFILE%\.local\bin`, and adds that folder to your user
-PATH. Close PowerShell, open a new window, then type `B3`.
+The `-ExecutionPolicy Bypass` flag covers this one run only; you do not
+need to change your system policy. The installer creates `B3.cmd`/`b3.cmd`
+in `%USERPROFILE%\.local\bin`, adds that folder to your user PATH, and
+enables PowerShell completion in your `$PROFILE`.
 
-If PowerShell says scripts are disabled, the `-ExecutionPolicy Bypass` flag
-above covers this one run only; you do not need to change your system policy.
-If Python is missing, install it from python.org and tick "Add python.exe to
-PATH", then run the installer again.
-
-## Windows (cmd.exe)
+**Windows cmd.exe:**
 
 ```bat
 git clone https://github.com/DoDevo/B3.git
@@ -37,10 +61,11 @@ cd B3
 install.bat
 ```
 
-`install.bat` simply runs the same PowerShell installer for you and pauses so
-you can read the result. Open a new cmd window afterwards and type `B3`.
+`install.bat` runs the same PowerShell installer and forwards arguments
+(for example `install.bat -SkipSetup`); it only pauses when double-clicked
+with no arguments.
 
-## Linux
+**Linux / WSL / macOS / Termux:**
 
 ```bash
 git clone https://github.com/DoDevo/B3.git
@@ -48,72 +73,46 @@ cd B3
 bash install.sh
 ```
 
-On Debian/Ubuntu the installer can install Python and Git with `apt` if they
-are missing (it will ask for sudo). It writes `B3` and `b3` launchers into
-`~/.local/bin`. Open a new terminal and type `B3`.
+Launchers go to `~/.local/bin` (Termux: `$PREFIX/bin`, already on PATH).
+On Linux/macOS/WSL the installer adds `~/.local/bin` to `~/.bashrc` and/or
+`~/.zshrc` if needed (idempotently — re-running never duplicates lines)
+and enables bash/zsh/fish completion. macOS note: the built-in
+`/usr/bin/python3` may be older than 3.10; `brew install python@3.12`
+fixes that, and the installer will do it for you if Homebrew is present.
 
-## Android (Termux)
+## Installer options
 
-Install Termux from F-Droid, then:
+| Goal | Linux/macOS/WSL/Termux | Windows |
+| --- | --- | --- |
+| Skip setup prompt | `bash install.sh --skip-setup` | `.\install.ps1 -SkipSetup` |
+| Run setup immediately | `bash install.sh --setup` | `.\install.ps1 -Setup` |
+| No shell completion | `bash install.sh --no-completions` | `.\install.ps1 -NoCompletions` |
+| Repair launchers/PATH/completion | `bash install.sh --repair` | `.\install.ps1 -Repair` |
+| Uninstall | `bash install.sh --uninstall` | `.\install.ps1 -Uninstall` |
 
-```bash
-pkg update && pkg install -y git python
-termux-setup-storage   # optional, for access to shared storage
-git clone https://github.com/DoDevo/B3.git
-cd B3
-bash install.sh
-```
-
-The installer detects Termux and puts the launchers in `$PREFIX/bin`, which
-is already on PATH, so `B3` works in the same session once it finishes
-(open a new Termux session if it does not). Keep the phone awake during long
-tasks with `termux-wake-lock`, and release it with `termux-wake-unlock`.
-
-## macOS
-
-```bash
-# If needed: xcode-select --install   (provides git)
-# If needed: brew install python@3.12
-
-git clone https://github.com/DoDevo/B3.git
-cd B3
-bash install.sh
-```
-
-The installer writes `B3` and `b3` launchers into `~/.local/bin`. macOS does
-not always put that folder on PATH, so if `B3` is not found, add it once:
-
-```bash
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
-source ~/.zshrc
-```
-
-Then type `B3`. Note the built-in `/usr/bin/python3` on older macOS versions
-may be too old; `python3 --version` should print 3.10 or newer.
+Uninstall removes the launchers, PATH lines and completions. It keeps your
+clone and B3 data; delete those manually if you want them gone.
 
 ## "B3: command not found" — PATH troubleshooting
 
-The launchers exist, but your shell cannot see their folder yet. A terminal
-that was open during installation never picks up the new PATH, so always try
-a brand-new window first.
+A terminal that was open during installation never picks up the new PATH,
+so always try a brand-new window first.
 
-- **Windows:** run `where B3`. If it prints nothing, check that
-  `%USERPROFILE%\.local\bin` is listed under Settings > System > About >
-  Advanced system settings > Environment Variables > Path (user). Add it if
-  missing, then open a new terminal. `echo %PATH%` (cmd) or `$env:Path`
-  (PowerShell) shows what the current window sees.
-- **Linux:** run `which B3` and `echo $PATH`. If `~/.local/bin` is missing,
-  add `export PATH="$HOME/.local/bin:$PATH"` to `~/.bashrc` (bash) or
-  `~/.zshrc` (zsh), then `source` that file or open a new terminal.
-- **Termux:** run `which B3`; it should point inside `$PREFIX/bin`. If not,
-  re-run `bash install.sh` from the cloned folder and open a new session.
-  Do not copy launchers into Android shared storage — it cannot run them.
-- **macOS:** run `which B3` and `echo $PATH`. zsh reads `~/.zshrc`; bash
-  reads `~/.bash_profile`. Add the export line from the macOS section to the
-  file your shell actually uses, then open a new terminal.
+- **Windows:** `where B3` should print the launcher path. If not, check
+  `%USERPROFILE%\.local\bin` is under Settings > System > About > Advanced
+  system settings > Environment Variables > Path (user), or just re-run
+  `.\install.ps1 -Repair` and open a new terminal.
+- **Linux/WSL:** `which B3` and `echo $PATH`. If `~/.local/bin` is missing,
+  re-run `bash install.sh --repair`, then open a new terminal (bash reads
+  `~/.bashrc`, zsh reads `~/.zshrc`; the installer updates both).
+- **macOS:** same as Linux; zsh is the default shell, so `~/.zshrc` is the
+  file that matters. `which B3` should print `~/.local/bin/B3`.
+- **Termux:** `which B3` should point inside `$PREFIX/bin`. If not, re-run
+  `bash install.sh --repair` and open a new Termux session. Do not copy
+  launchers into Android shared storage — it cannot run them.
 
-As a one-off check on any device you can always run B3 from the clone:
-`python b3.py` (Windows) or `python3 b3.py` (Linux, Termux, macOS).
+One-off check on any device, from the clone: `python b3.py` (Windows) or
+`python3 b3.py` (Linux, WSL, Termux, macOS).
 
 ## Verify the install
 
@@ -121,40 +120,32 @@ As a one-off check on any device you can always run B3 from the clone:
 B3 --version
 B3 --check
 B3 doctor
+B3 --platform
 ```
 
-`--check` verifies the installation and exits; `doctor` reports platform and
-configuration problems with suggested fixes.
+`--check` verifies the installation, `doctor` reports problems with
+suggested fixes, and `--platform` shows your device, CPU architecture,
+shell and data directory.
 
 ## Automatic upgrades
 
 B3 checks for a newer version when it starts and upgrades itself in place
-from its own clone, so you normally never re-run the installer. To skip the
-check for a single run (offline, metered connection, or debugging), start it
-with:
+from its own clone, so you normally never re-run the installer. Skip the
+check for one run (offline, metered connection, debugging) with
+`B3 --no-upgrade`, or upgrade on demand with `B3 update` / `B3 upgrade`.
+Keep the cloned folder where it is; if you move it, re-run the installer
+(or `--repair`) from the new location so launchers point at the right place.
 
-```text
-B3 --no-upgrade
-```
+## Shell completions
 
-You can also upgrade on demand with `B3 update` or `B3 upgrade`. Because
-upgrades happen inside the clone, keep the cloned folder where it is; if you
-move it, re-run the installer from the new location so the launchers point
-at the right place.
+The installers enable completion automatically (unless you opted out) for
+subcommands (`setup`, `model`, `doctor`, `gateway`, `cron`, `update`,
+`upgrade`) and flags. The files live in `scripts/completions/` if you ever
+want to wire them up by hand:
 
-## Shell completions (optional)
-
-Tab-completion for subcommands (`setup`, `model`, `doctor`, `gateway`,
-`cron`, `update`, `upgrade`) and flags ships in `scripts/completions/`:
-
-- **bash:** add `source ~/B3/scripts/completions/b3.bash` to `~/.bashrc`
-  (adjust the path to your clone), then open a new terminal.
-- **zsh:** copy `scripts/completions/_b3` into a folder on your `$fpath`
-  (for example `~/.zsh/completions/`, added with
-  `fpath=(~/.zsh/completions $fpath)` in `~/.zshrc` before `compinit`).
-- **fish:** copy `scripts/completions/b3.fish` to
-  `~/.config/fish/completions/b3.fish`.
-- **PowerShell:** add this line to your profile (`$PROFILE`):
-  `. "$HOME\B3\scripts\completions\b3.ps1"` (adjust the path to your clone).
+- **bash:** `source ~/B3/scripts/completions/b3.bash` from `~/.bashrc`
+- **zsh:** copy `_b3` into a folder on your `$fpath`
+- **fish:** copy `b3.fish` to `~/.config/fish/completions/b3.fish`
+- **PowerShell:** dot-source `b3.ps1` from your `$PROFILE`
 
 cmd.exe has no completion mechanism, so there is nothing to enable there.
