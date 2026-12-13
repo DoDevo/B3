@@ -192,7 +192,7 @@ class Agent:
         if not raw.strip():
             return True
         enabled = {part.strip() for part in raw.split(",") if part.strip()}
-        groups = {"files": {"read_file", "write_file", "list_files"}, "shell": {"run_command"}, "memory": {"memory_save", "memory_recall"}, "skills": {"list_skills", "load_skill"}, "system": {"system_info", "calculate"}}
+        groups = {"files": {"read_text_file", "write_text_file", "list_directory"}, "shell": {"run_command"}, "memory": {"memory_save", "memory_recall"}, "skills": {"list_skills", "load_skill"}, "system": {"system_info", "calculate"}}
         for group, names in groups.items():
             if name in names:
                 return group in enabled
@@ -303,7 +303,16 @@ class Agent:
                   or args.get("expression") or args.get("name") or "")
         return (name + " " + str(detail)).strip()
 
-    def handle(self, message, on_status=None):
+    def reset_session(self, session_key=None):
+        self._session_key = session_key
+        self.session = Session()
+        self.active_skill = None
+        self.stop_requested = False
+        self._refresh_system_context()
+
+    def handle(self, message, on_status=None, session_key=None, source=None):
+        if session_key is not None and session_key != getattr(self, "_session_key", None):
+            self.reset_session(session_key)
         text = (message or "").strip()
         if not text:
             return ""
@@ -366,7 +375,7 @@ class Agent:
         else:
             final = ("Stopped after " + str(MAX_TOOL_STEPS)
                      + " tool steps. Ask me to continue if needed.")
-        self.last_user_text = text
+        self.last_user_text = message
         self.session.add("user", text)
         self.session.add("assistant", final)
         if status_lines and on_status is None:
@@ -393,7 +402,7 @@ class Agent:
         except APIError as error:
             yield "API error: " + str(error)
             return
-        self.last_user_text = text
+        self.last_user_text = message
         self.session.add("user", text)
         self.session.add("assistant", "".join(pieces))
 
