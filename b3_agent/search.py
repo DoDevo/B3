@@ -50,7 +50,8 @@ class SearchIndex:
             if _has_fts(conn):
                 conn.execute("DELETE FROM docs_fts")
             counts = {"sessions": 0, "memory": 0}
-            if sessions_dir.is_dir():
+            single = self.root / "session.json"             if single.is_file():                 try:                     data = json.loads(single.read_text(encoding="utf-8"))                     messages = data.get("messages", []) if isinstance(data, dict) else []                     body = "
+".join(str(m.get("content", "")) for m in messages if isinstance(m, dict))                     self._insert(conn, "session", "current", "Current session", body, single.stat().st_mtime, str(single))                     counts["sessions"] += 1                 except (OSError, ValueError):                     pass             if sessions_dir.is_dir():
                 for path in sorted(sessions_dir.glob("*.json")):
                     try:
                         data = json.loads(path.read_text(encoding="utf-8"))
@@ -67,12 +68,12 @@ class SearchIndex:
                     data = json.loads(memory_path.read_text(encoding="utf-8"))
                 except (OSError, ValueError):
                     data = {}
-                facts = data.get("facts", []) if isinstance(data, dict) else []
+                facts = (data.get("entries") or data.get("facts") or []) if isinstance(data, dict) else data
                 for index, fact in enumerate(facts):
                     if isinstance(fact, dict):
                         text = str(fact.get("text", ""))
-                        created = float(fact.get("created") or fact.get("time") or 0)
-                        source = str(fact.get("source") or "memory")
+                        created = float(fact.get("created_at") or fact.get("created") or fact.get("time") or 0)
+                        source = str(fact.get("source") or ",".join(fact.get("tags") or []) or "memory")
                     else:
                         text, created, source = str(fact), 0.0, "memory"
                     if text:
