@@ -29,6 +29,9 @@ Repository = "https://github.com/DoDevo/B3"
 B3 = "b3_agent.cli:main"
 b3 = "b3_agent.cli:main"
 
+[project.entry-points."b3.plugins"]
+# Third-party plugins register in this group; declared so discovery works.
+
 [tool.setuptools.packages.find]
 include = ["b3_agent*", "skills*", "locales*", "catalog*"]
 namespaces = true
