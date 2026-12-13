@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "b3-agent"
-version = "0.2.0"
+version = "0.3.0"
 description = "B3 - a professional AI agent for Windows, Linux, and Android Termux terminals"
 readme = "README.md"
 requires-python = ">=3.10"
