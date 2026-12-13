@@ -343,5 +343,5 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                     return PLUGIN_WARNING + f"\nEnabled plugins: {config.plugins_enabled or '(none)'}"
                 from .plugin_sources import CapabilityGrants, PluginState, discover_all; return manager.describe() + chr(10) + "Discovered:" + chr(10) + chr(10).join(str(getattr(item, "name", item)) + ": " + "; ".join(CapabilityGrants().consent_summary(item)) for item in discover_all()) + chr(10) + "Plugin state: " + str(getattr(PluginState(), "state", {}))
                 if command == "/gateway":
-                return gateway_status() if gateway_status else "Gateway unavailable." + " Start it with: B3 gateway"
+        return gateway_status() if gateway_status else "Gateway unavailable." + " Start it with: B3 gateway"
             return None
