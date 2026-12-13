@@ -123,7 +123,7 @@ def _cd_target(command: str) -> Optional[str]:
         rest = text[3:].strip()
         if rest and not any(c in rest for c in ";&|<>`$"):
             try:
-                parts = shlex.split(rest, posix="\" not in rest)
+                parts = shlex.split(rest, posix=chr(92) not in rest)
             except ValueError:
                 return None
             if len(parts) == 1:
