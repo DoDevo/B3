@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "kind": "skills",
+  "name": "B3 skill catalog",
+  "description": "Built-in and installable skills for B3. See docs/CATALOG.md for the entry format.",
+  "entries": [
+    {
+      "id": "coding",
+      "name": "Coding",
+      "description": "Read, write, review and debug code in the current project.",
+      "category": "development",
+      "version": "1.0.0",
+      "source": "builtin",
+      "path": "skills/coding/SKILL.md",
+      "platforms": ["windows", "linux", "termux"],
+      "requires_env": [],
+      "capabilities": ["files.read", "files.write", "terminal.run"],
+      "tags": ["code", "debug", "review"]
+    },
+    {
+      "id": "file-organisation",
+      "name": "File organisation",
+      "description": "Sort, rename and tidy files and folders with a preview before anything moves.",
+      "category": "productivity",
+      "version": "1.0.0",
+      "source": "builtin",
+      "path": "skills/file-organisation/SKILL.md",
+      "platforms": ["windows", "linux", "termux"],
+      "requires_env": [],
+      "capabilities": ["files.read", "files.write"],
+      "tags": ["files", "folders", "cleanup"]
+    },
+    {
+      "id": "research",
+      "name": "Research",
+      "description": "Gather sources on a topic and summarise them with links back to the originals.",
+      "category": "research",
+      "version": "1.0.0",
+      "source": "builtin",
+      "path": "skills/research/SKILL.md",
+      "platforms": ["windows", "linux", "termux"],
+      "requires_env": [],
+      "capabilities": ["web.search", "web.read"],
+      "tags": ["search", "summary", "sources"]
+    },
+    {
+      "id": "terminal-help",
+      "name": "Terminal help",
+      "description": "Explain shell commands and errors, and suggest a safe next command.",
+      "category": "development",
+      "version": "1.0.0",
+      "source": "builtin",
+      "path": "skills/terminal-help/SKILL.md",
+      "platforms": ["windows", "linux", "termux"],
+      "requires_env": [],
+      "capabilities": ["terminal.run"],
+      "tags": ["shell", "cli", "errors"]
+    }
+  ]
+}
