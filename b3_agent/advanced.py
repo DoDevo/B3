@@ -67,7 +67,7 @@ def _lane_command(agent, command, arg):
         "/speak": ("speech", "speak"),
         "/transcribe": ("speech", "transcribe"),
         "/browser": ("browser_tool", "browser"),
-        "/screenshot": ("browser_tool", "screenshot"), "/eval": ("evals", "run_evals"), "/batch": ("batch", "run_batch")}
+        "/screenshot": ("browser_tool", "screenshot"), "/eval": ("evals", "main"), "/batch": ("batch", "main")}
     module_name, func_name = routes[command]
     try:
         import importlib
@@ -87,7 +87,7 @@ def _lane_command(agent, command, arg):
             action, _, rest = arg.partition(" ")
             handler = getattr(module, action + "_proposal", None)
             return str(handler(rest.strip())) if handler else "Use /proposals approve|reject <id>"
-        return str(func(arg) if arg else func())
+        return str(func(arg.split())) if command in ("/eval", "/batch") and arg else "Usage: " + command + " <input file> [options]" if command in ("/eval", "/batch") else str(func(arg) if arg else func())
     except TypeError:
         return str(func())
     except Exception as exc:
