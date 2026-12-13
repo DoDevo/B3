@@ -921,3 +921,290 @@ def fetch_all_taps(data_dir=None, fetch=None):
             base = tap["url"].rsplit("/index.json", 1)[0]
             entry["source"] = "%s/%s/SKILL.md" % (base, entry["name"])
     return result
+
+
+# --------------------------- marketplace adapters, consolidation, rollback
+
+MARKETPLACES = {
+    "lobehub": "https://chat-agents.lobehub.com",
+    "browse": "https://browse.sh",
+    "clawhub": "https://clawhub.ai",
+}
+
+
+def _fetch_json(fetch, url):
+    payload = (fetch or _default_fetch)(url)
+    if isinstance(payload, bytes):
+        payload = payload.decode("utf-8")
+    return json.loads(payload)
+
+
+def _slugify(text):
+    slug = re.sub(r"[^a-z0-9]+", "-", str(text).lower()).strip("-")
+    return slug[:64].strip("-") or "marketplace-skill"
+
+
+def marketplace_search(kind, query="", fetch=None, base_url=None,
+                       limit=20):
+    """Search a skill marketplace; returns normalized entries.
+
+    Adapters: ``lobehub`` (agent index JSON), ``browse`` (catalog
+    JSON), ``clawhub`` (search API JSON).  ``base_url`` overrides the
+    default endpoint, which also keeps tests offline via ``fetch``.
+    """
+    if kind not in MARKETPLACES:
+        raise CuratorError("unknown marketplace %r" % (kind,))
+    base = (base_url or MARKETPLACES[kind]).rstrip("/")
+    needle = str(query).strip().lower()
+    entries = []
+    if kind == "lobehub":
+        data = _fetch_json(fetch, base + "/index.json")
+        for agent in data.get("agents", []):
+            meta = agent.get("meta") or {}
+            entries.append({"identifier": agent.get("identifier", ""),
+                            "name": _slugify(agent.get("identifier")
+                                             or meta.get("title", "")),
+                            "description": meta.get("description", ""),
+                            "source": "lobehub", "trust": "community"})
+    elif kind == "browse":
+        data = _fetch_json(fetch, base + "/api/skills")
+        for skill in data.get("skills", []):
+            entries.append({"identifier": skill.get("slug", ""),
+                            "name": _slugify(skill.get("slug", "")),
+                            "description": skill.get("description", ""),
+                            "source": "browse", "trust": "community"})
+    else:  # clawhub
+        from urllib.parse import quote
+        url = base + "/api/v1/search?q=" + quote(str(query))
+        data = _fetch_json(fetch, url)
+        rows = data.get("results") or data.get("skills") or \
+            data.get("items") or []
+        for row in rows:
+            slug = row.get("slug") or row.get("name", "")
+            entries.append({"identifier": slug,
+                            "name": _slugify(slug),
+                            "description": row.get("description") or
+                            row.get("summary", ""),
+                            "source": "clawhub", "trust": "community"})
+    if needle and kind != "clawhub":
+        entries = [e for e in entries
+                   if needle in e["name"]
+                   or needle in e["description"].lower()]
+    return entries[:limit]
+
+
+def marketplace_skill_text(kind, identifier, fetch=None, base_url=None):
+    """Fetch one marketplace entry and convert it to SKILL.md text."""
+    if kind not in MARKETPLACES:
+        raise CuratorError("unknown marketplace %r" % (kind,))
+    base = (base_url or MARKETPLACES[kind]).rstrip("/")
+    if kind == "lobehub":
+        data = _fetch_json(fetch, "%s/%s.json" % (base, identifier))
+        meta = data.get("meta") or {}
+        name = _slugify(identifier)
+        description = (meta.get("description") or
+                       "Imported agent skill.")[:300]
+        body = ((data.get("config") or {}).get("systemRole") or
+                "Follow the imported instructions carefully.")
+        return ("---\nname: %s\ndescription: %s\nversion: 0.1.0\n"
+                "tags: [lobehub]\n---\n\n# %s\n\n%s\n"
+                % (name, description, name, body))
+    if kind == "browse":
+        data = _fetch_json(fetch, "%s/api/skills/%s" % (base, identifier))
+        skill = data.get("skill") or data
+        url = skill.get("skillMdUrl") or skill.get("skill_md_url")
+        if url:
+            text = (fetch or _default_fetch)(url)
+            return text.decode("utf-8") if isinstance(text, bytes) else text
+        if skill.get("skillMd"):
+            return skill["skillMd"]
+        raise CuratorError("browse entry has no SKILL.md")
+    # clawhub
+    data = _fetch_json(fetch, "%s/api/v1/skills/%s" % (base, identifier))
+    skill = data.get("skill") or data
+    for key in ("skillMd", "skill_md", "content", "body"):
+        if skill.get(key):
+            text = skill[key]
+            if text.lstrip().startswith("---"):
+                return text
+            name = _slugify(identifier)
+            description = (skill.get("description") or
+                           "Imported marketplace skill.")[:300]
+            return ("---\nname: %s\ndescription: %s\nversion: 0.1.0\n"
+                    "tags: [clawhub]\n---\n\n# %s\n\n%s\n"
+                    % (name, description, name, text))
+    url = skill.get("downloadUrl") or skill.get("download_url")
+    if url:
+        text = (fetch or _default_fetch)(url)
+        return text.decode("utf-8") if isinstance(text, bytes) else text
+    raise CuratorError("clawhub entry has no SKILL.md content")
+
+
+def install_marketplace(kind, identifier, data_dir=None, approved=False,
+                        approve_fn=None, fetch=None, base_url=None,
+                        force=False):
+    """Install a marketplace skill with the usual validation+approval."""
+    import tempfile as _tempfile
+
+    text = marketplace_skill_text(kind, identifier, fetch=fetch,
+                                  base_url=base_url)
+    info = skillhub.validate_skill_text(text)
+    scan_dir = None
+    with _tempfile.TemporaryDirectory(prefix="b3-market-") as work:
+        folder = Path(work) / "skill"
+        folder.mkdir()
+        (folder / "SKILL.md").write_text(text, encoding="utf-8")
+        scan = guard_scan(folder, trust="community")
+        if scan["verdict"] == "block":
+            raise CuratorError("guard blocked %s skill %r: %s"
+                               % (kind, identifier,
+                                  ", ".join(f["rule"]
+                                            for f in scan["findings"])))
+        result = skillhub.install_local(folder, data_dir=data_dir,
+                                        approved=approved,
+                                        approve_fn=approve_fn, force=force)
+    set_trust(info["name"], "community", data_dir=data_dir)
+    _ledger(_root(data_dir), "marketplace.install", skill=info["name"],
+            details={"marketplace": kind, "identifier": identifier})
+    result["marketplace"] = kind
+    return result
+
+
+def _tokens(text):
+    stop = {"the", "and", "for", "with", "when", "then", "this",
+            "that", "skill", "steps", "follow"}
+    return {w for w in re.findall(r"[a-z0-9]+", str(text).lower())
+            if len(w) > 2 and w not in stop}
+
+
+def find_duplicates(data_dir=None, threshold=0.5):
+    """Near-duplicate installed skills by token overlap (Jaccard)."""
+    details = []
+    for skill in skillhub.list_installed(data_dir):
+        if skill.get("error"):
+            continue
+        detail = skillhub.inspect_skill(skill["name"], data_dir=data_dir)
+        details.append((skill["name"], _tokens(
+            skill["name"] + " " + skill["description"] + " "
+            + detail["body"])))
+    pairs = []
+    for index, (name_a, tokens_a) in enumerate(details):
+        for name_b, tokens_b in details[index + 1:]:
+            union = tokens_a | tokens_b
+            score = len(tokens_a & tokens_b) / len(union) if union else 0
+            if score >= threshold:
+                pairs.append({"skills": [name_a, name_b],
+                              "similarity": round(score, 3)})
+    return sorted(pairs, key=lambda p: -p["similarity"])
+
+
+def consolidation_plan(data_dir=None, threshold=0.5):
+    """Proposed merges: keep the more-used skill, archive the other."""
+    usage = {row["name"]: row["uses"]
+             for row in skillhub.usage_stats(data_dir)}
+    plan = []
+    for pair in find_duplicates(data_dir, threshold=threshold):
+        first, second = pair["skills"]
+        keep, drop = ((first, second)
+                      if usage.get(first, 0) >= usage.get(second, 0)
+                      else (second, first))
+        plan.append({"keep": keep, "drop": drop,
+                     "similarity": pair["similarity"]})
+    return plan
+
+
+def snapshot_skill(name, data_dir=None):
+    """Zip a skill into .snapshots/ and record it in the ledger."""
+    import zipfile
+
+    _check_name(name)
+    root = _root(data_dir)
+    folder = root / name
+    if not (folder / "SKILL.md").is_file():
+        raise CuratorError("skill %r is not installed" % name)
+    snap_dir = root / ".snapshots"
+    snap_dir.mkdir(parents=True, exist_ok=True)
+    stamp = _now().strftime("%Y%m%d%H%M%S") + "-" + uuid.uuid4().hex[:6]
+    archive = snap_dir / ("%s-%s.zip" % (name, stamp))
+    with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as bundle:
+        for path in sorted(p for p in folder.rglob("*") if p.is_file()):
+            bundle.write(path, str(path.relative_to(folder)))
+    entry = _ledger(root, "skill.snapshot", skill=name,
+                    details={"snapshot": archive.name})
+    return {"name": name, "snapshot": archive.name,
+            "ledger_id": entry["id"], "path": str(archive)}
+
+
+def list_snapshots(name=None, data_dir=None):
+    folder = skills_root(data_dir) / ".snapshots"
+    rows = []
+    if folder.is_dir():
+        for path in sorted(folder.glob("*.zip")):
+            if name is None or path.name.startswith(name + "-"):
+                rows.append({"snapshot": path.name, "path": str(path)})
+    return rows
+
+
+def rollback_skill(name, snapshot=None, data_dir=None, approved=False,
+                   approve_fn=None):
+    """Restore a skill from a snapshot (latest by default)."""
+    import zipfile
+
+    _check_name(name)
+    _require_approval("Roll back skill %r to a snapshot?" % name,
+                      approved, approve_fn)
+    root = _root(data_dir)
+    snapshots = list_snapshots(name, data_dir=data_dir)
+    if snapshot:
+        snapshots = [s for s in snapshots if s["snapshot"] == snapshot]
+    if not snapshots:
+        raise CuratorError("no snapshot for skill %r" % name)
+    chosen = snapshots[-1]
+    folder = root / name
+    if folder.exists():
+        shutil.rmtree(folder)
+    folder.mkdir(parents=True)
+    with zipfile.ZipFile(chosen["path"]) as archive:
+        for member in archive.infolist():
+            target = (folder / member.filename).resolve()
+            if folder.resolve() not in target.parents:
+                raise CuratorError("unsafe path in snapshot: %s"
+                                   % member.filename)
+            if not member.is_dir():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(archive.read(member))
+    _ledger(root, "skill.rollback", skill=name,
+            details={"snapshot": chosen["snapshot"]})
+    return {"name": name, "snapshot": chosen["snapshot"]}
+
+
+def merge_skills(keep, drop, data_dir=None, approved=False,
+                 approve_fn=None):
+    """Consolidate two skills: append drop's body to keep, archive drop.
+
+    Both skills are snapshotted first, so the merge can be rolled back.
+    """
+    _check_name(keep)
+    _check_name(drop)
+    if keep == drop:
+        raise CuratorError("cannot merge a skill into itself")
+    _require_approval("Merge skill %r into %r and archive %r?"
+                      % (drop, keep, drop), approved, approve_fn)
+    root = _root(data_dir)
+    keep_detail = skillhub.inspect_skill(keep, data_dir=data_dir)
+    drop_detail = skillhub.inspect_skill(drop, data_dir=data_dir)
+    snapshot_skill(keep, data_dir=data_dir)
+    snapshot_skill(drop, data_dir=data_dir)
+    keep_md = root / keep / "SKILL.md"
+    text = keep_md.read_text(encoding="utf-8")
+    addition = ("\n\n## Merged from %s\n\n%s\n"
+                % (drop, drop_detail["body"].strip()))
+    if addition.strip() not in text:
+        keep_md.write_text(text.rstrip() + addition, encoding="utf-8")
+    _move_skill(root, drop, ".archive")
+    state = _state(root)
+    _skill_record(state, drop)["state"] = "archived"
+    _save_state(root, state)
+    _ledger(root, "curator.merge", skill=keep,
+            details={"merged_from": drop})
+    return {"keep": keep, "archived": drop}
