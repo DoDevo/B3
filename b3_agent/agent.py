@@ -62,7 +62,8 @@ def all_commands():
     except Exception:
         return list(COMMANDS)
     known = {name for name, _ in COMMANDS}
-    return list(COMMANDS) + [item for item in ADVANCED_COMMANDS if item[0] not in known]
+    items = ADVANCED_COMMANDS.items() if isinstance(ADVANCED_COMMANDS, dict) else ADVANCED_COMMANDS
+    return list(COMMANDS) + [item for item in items if item[0] not in known]
 
 
 def help_text():
@@ -332,7 +333,8 @@ class Agent:
         final = ""
         for _step in range(MAX_TOOL_STEPS + 1):
             try:
-                result = self._chat_with_fallback(messages, TOOL_SCHEMAS + self._external
+                tools = TOOL_SCHEMAS + self._external_tools()
+                result = self._chat_with_fallback(messages, tools, None)
             except APIError as error:
                 if "tool" in str(error).lower():
                     if not self._tool_fallback_noted:
