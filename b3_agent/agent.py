@@ -246,6 +246,14 @@ class Agent:
                 tools.extend(getter())
         except Exception:
             pass
+        for module_name in ("speech", "browser_tools",
+                "speech_local", "browser_cdp"):
+            try:
+                import importlib
+                module = importlib.import_module("." + module_name, __package__)
+                tools.extend(getattr(module, "TOOL_SPECS", []))
+            except Exception:
+                pass
         try:
             import os
             from .webtools import openai_tools as web_tools
