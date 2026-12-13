@@ -58,7 +58,7 @@
             doCheck = false;
             pythonImportsCheck = [ "b3_agent" ];
             postInstall = ''
-              ln -s b3 "$out/bin/B3"
+              ln -sf b3 "$out/bin/B3"
               install -d "$out/share/b3"
               for dir in skills locales catalog; do
                 if [ -d "$dir" ]; then
