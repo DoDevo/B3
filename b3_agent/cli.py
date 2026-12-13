@@ -509,7 +509,7 @@ def _subcommand(argv):
             return 2
         print(func(*rest))
         return 0
-    if name in {"auth", "models", "providers", "config", "catalog", "plugins", "mcp", "profile", "completion", "import-hermes", "acp", "lsp", "dashboard"}:
+    if name in {"auth", "models", "providers", "config", "catalog", "plugins", "mcp", "profile", "eval", "batch", "usage", "completion", "import-hermes", "acp", "lsp", "dashboard"}:
         config = Config.from_env()
         agent = Agent(config=config, approve_run=_approve, approve_action=_approve)
         print(agent.handle("/" + name + (" " + " ".join(rest) if rest else "")))
@@ -523,7 +523,7 @@ def main(argv=None):
         result = run_upgrade(restart=True, self_check_fn=self_check)
         return 0 if result.get("status") in {
             "updated", "up_to_date", "pip"} else 1
-    if argv and argv[0] in {"setup", "doctor", "auth", "models", "providers", "config", "backup", "restore", "backup-inspect", "completion", "import-hermes", "acp", "lsp", "dashboard", "cron", "catalog", "plugins", "mcp", "profile"}:
+    if argv and argv[0] in {"setup", "doctor", "auth", "models", "providers", "config", "backup", "restore", "backup-inspect", "completion", "import-hermes", "acp", "lsp", "dashboard", "cron", "catalog", "plugins", "mcp", "profile", "eval", "batch", "usage"}:
         result = _subcommand(list(argv))
         if result is not None:
             return result
