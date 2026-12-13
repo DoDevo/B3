@@ -1,0 +1,58 @@
+name: Test B3
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            python-version: "3.10"
+          - os: ubuntu-latest
+            python-version: "3.11"
+          - os: ubuntu-latest
+            python-version: "3.12"
+          - os: windows-latest
+            python-version: "3.12"
+    env:
+      B3_API_KEY: ""
+      OPENROUTER_API_KEY: ""
+      OPENAI_API_KEY: ""
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Compile all Python sources
+        run: python -m compileall b3.py b3_agent tests
+      - name: Run unit tests (mocked API, no real keys)
+        run: python -m unittest discover -s tests -v
+      - name: Run B3 self-check
+        run: python b3.py --check
+      - name: Show platform detection
+        run: python b3.py --platform
+      - name: Verify --ask without an API key refuses (no demo mode)
+        shell: bash
+        run: |
+          set +e
+          output="$(python b3.py --no-upgrade --ask hello 2>&1)"
+          code=$?
+          echo "$output"
+          if [ "$code" -eq 0 ]; then
+            echo "Expected --ask without an API key to refuse, but it exited 0"
+            exit 1
+          fi
+          echo "$output" | grep -qi "API key" || { echo "Refusal did not mention the API key"; exit 1; }
+          echo "No-key refusal verified (exit $code)"
