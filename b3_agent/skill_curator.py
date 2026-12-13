@@ -835,3 +835,89 @@ def search_taps(query, data_dir=None, fetch=None):
                             if needle in s["name"].lower()
                             or needle in s["description"].lower()]
     return result
+
+
+# ------------------------------------------- backup and well-known taps
+
+def backup_skills(destination, data_dir=None):
+    """Zip the whole skills root (skills, state, ledger) to a file."""
+    import zipfile
+
+    root = _root(data_dir)
+    destination = Path(destination)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    count = 0
+    with zipfile.ZipFile(destination, "w", zipfile.ZIP_DEFLATED) as archive:
+        for path in sorted(p for p in root.rglob("*") if p.is_file()):
+            archive.write(path, str(path.relative_to(root)))
+            count += 1
+    _ledger(root, "backup.create", details={"files": count})
+    return {"path": str(destination), "files": count}
+
+
+def restore_backup(archive_path, data_dir=None, approved=False,
+                   approve_fn=None):
+    """Restore a backup zip over the skills root, with approval.
+
+    Entries are checked so nothing can escape the skills root.
+    Existing files with the same path are replaced; other files stay.
+    """
+    import zipfile
+
+    _require_approval("Restore skills backup %s over the current skills?"
+                      % archive_path, approved, approve_fn)
+    root = _root(data_dir)
+    count = 0
+    with zipfile.ZipFile(archive_path) as archive:
+        for member in archive.infolist():
+            target = (root / member.filename).resolve()
+            inside = (root.resolve() in target.parents
+                      or target == root.resolve())
+            if not inside:
+                raise CuratorError("unsafe path in backup: %s"
+                                   % member.filename)
+            if member.is_dir():
+                continue
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(archive.read(member))
+            count += 1
+    _ledger(root, "backup.restore", details={"files": count})
+    return {"files": count}
+
+
+def wellknown_index_url(base_url):
+    """Index URL for a site exposing a well-known skills endpoint."""
+    base = str(base_url).rstrip("/")
+    if base.endswith("/index.json"):
+        return base
+    if "/.well-known/skills" in base:
+        return base.split("/.well-known/skills", 1)[0] + \
+            "/.well-known/skills/index.json"
+    return base + "/.well-known/skills/index.json"
+
+
+def add_wellknown_tap(name, base_url, trust="community", data_dir=None):
+    """Register a tap from a site's well-known skills endpoint."""
+    tap = add_tap(name, wellknown_index_url(base_url), trust=trust,
+                  data_dir=data_dir)
+    root = _root(data_dir)
+    state = _state(root)
+    for entry in state["taps"]:
+        if entry["name"] == name:
+            entry["kind"] = "well-known"
+            tap = dict(entry)
+    _save_state(root, state)
+    return tap
+
+
+def fetch_all_taps(data_dir=None, fetch=None):
+    """fetch_taps, with installable source URLs filled in for
+    well-known taps (their index entries name files, not URLs)."""
+    result = fetch_taps(data_dir=data_dir, fetch=fetch)
+    taps = {t["name"]: t for t in list_taps(data_dir)}
+    for entry in result["skills"]:
+        tap = taps.get(entry["tap"], {})
+        if not entry["source"] and tap.get("kind") == "well-known":
+            base = tap["url"].rsplit("/index.json", 1)[0]
+            entry["source"] = "%s/%s/SKILL.md" % (base, entry["name"])
+    return result
