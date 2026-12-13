@@ -613,8 +613,8 @@ class Agent:
             from . import skill_curator
 
             names = {a: [a + "_skill", a] for a in ("pin", "restore", "tap", "scan", "trust", "quarantine", "release", "lock", "verify", "audit", "snapshot", "rollback")}
-        names.update({"bundle": ["create_bundle", "bundle_skills"], "curate": ["curate", "run_curator"], "archived": ["list_archived"], "market": ["market"], "duplicates": ["find_duplicates"], "consolidate": ["consolidate"]})
-        for name in names.get(action, []):
+                names.update({"bundle": ["create_bundle", "bundle_skills"], "curate": ["curate", "run_curator"], "archived": ["list_archived"], "market": ["market"], "duplicates": ["find_duplicates"], "consolidate": ["consolidate"]})
+            for name in names.get(action, []):
                 func = getattr(skill_curator, name, None)
                 if not callable(func):
                     continue
