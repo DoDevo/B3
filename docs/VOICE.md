@@ -111,15 +111,77 @@ These modules intentionally do not edit `tools.py`, `agent.py`, `cli.py`,
    Note `approval_policy="always"` means always ask here, never
    pre-approved.
 
+## Local speech engines and conversion (`b3_agent/speech_local.py`)
+
+Offline speech drives binaries the user installs; nothing is bundled.
+
+| Variable | Meaning |
+| --- | --- |
+| `B3_WHISPER_CMD` / `B3_WHISPER_MODEL` | whisper.cpp binary (auto-detect `whisper-cli`) and ggml model path |
+| `B3_PIPER_CMD` / `B3_PIPER_MODEL` / `B3_PIPER_SPEAKER` | Piper binary, `.onnx` voice, optional speaker id |
+| `B3_FFMPEG_CMD` | ffmpeg for conversion (auto-detect from PATH) |
+| `B3_WAKE_WORD` | wake phrase(s), comma separated (default `hey b3`) |
+| `B3_WAKE_CMD` | optional wake detector template with `{file}`, printing JSON or yes/no |
+
+- `transcribe_local(path)` converts non-WAV input to 16 kHz mono WAV with
+  ffmpeg, then runs whisper.cpp (`--output-txt --no-timestamps`).
+- `synthesize_local(text, out_path)` pipes cleaned text to Piper; a
+  non-WAV destination (e.g. `.opus`) is converted with ffmpeg afterwards.
+- `convert_audio(path, fmt=...)` / `to_voice_note(path)` convert between
+  mp3/opus/ogg/wav/m4a/flac/aac/webm with voice-note-friendly encoders;
+  same-format conversion is a no-op. Missing ffmpeg/binary/model returns
+  `unavailable: True` with the variable to set.
+- Try local first and fall back to the cloud pipeline in `speech.py`
+  (or the reverse) in the CLI/gateway wiring; both return the same dict
+  shape.
+
+## Wake word and streaming voice loop
+
+`match_wake_phrase(transcript)` matches a wake phrase at the start of a
+transcript and returns the command after it. `detect_wake_word(clip)`
+uses `B3_WAKE_CMD` when configured (openWakeWord/Porcupine-style wrapper),
+otherwise transcribes the clip locally and matches in text — clip-based
+detection, not an always-listening engine.
+
+`VoiceLoop` is the loop abstraction with injectable stages
+(`record_fn`, `transcribe_fn`, `respond_fn`, `speak_fn`, `on_event`):
+clips without the wake phrase are ignored, a bare wake phrase means
+"listen for the command next", stop phrases end the loop, and every stage
+emits an event (`listening`/`transcript`/`wake`/`reply`/`audio`).
+`stream_reply_sentences(chunks, speak_fn)` speaks a streamed reply
+sentence by sentence so playback can start before the model finishes;
+that is sentence-level, not sample-level, streaming.
+
+## CDP browser sessions (`b3_agent/browser_cdp.py`)
+
+For a real, logged-in browser session, start Chromium yourself with
+remote debugging and point B3 at it:
+
+```bash
+chromium --remote-debugging-port=9222 --user-data-dir=~/.b3/chrome
+# B3_CDP_ENDPOINT=http://127.0.0.1:9222 (default)
+```
+
+The client is stdlib-only, including a minimal RFC 6455 WebSocket
+implementation. `list_tabs()` / `cdp_status()` use the DevTools HTTP
+endpoints; `connect()` attaches to a tab (flatten-mode session) and
+`BrowserSession` offers `snapshot()` (URL/title/text/interactive elements
+with selectors, read-only), plus approval-gated `navigate()`, `click()`,
+`type_text()`, `press_key()`, `screenshot()`, `evaluate()`, and cookie
+access (`cookies()` / `set_cookie()` / `delete_cookies()` — cookies are
+secrets, so they need approval too). `new_tab()` / `close_tab()` are
+also approval-gated; `activate_tab()` is not. Register
+`speech_local.TOOL_SPECS` and `browser_cdp.TOOL_SPECS` alongside the
+earlier specs, passing the same approval callback.
+
 ## Not covered yet
 
-- Wake word, always-listening capture, streaming/barge-in voice chat, and
-  local engines (whisper.cpp, Piper, etc.) — the recorder/player hooks and
-  split STT/TTS endpoints are the seams for those.
-- Provider-specific speech APIs (ElevenLabs, Edge TTS, Gemini, xAI, ...)
-  beyond OpenAI-compatible endpoints.
-- A bundled/CDP browser session (tabs, cookies, logged-in profiles,
-  element snapshots): screenshots and actions go through the user's own
-  external tool, one invocation at a time, with no session state.
-- Audio conversion between formats (e.g. opus voice notes for Telegram);
-  set `B3_TTS_FORMAT=opus` if the target platform needs it.
+- Always-listening capture with VAD/barge-in and sample-level streaming
+  audio; the loop above works on recorded clips and sentences.
+- Bundled models/binaries or model downloading for whisper.cpp/Piper,
+  and provider-specific speech APIs beyond OpenAI-compatible endpoints.
+- CDP extras: auto-reconnect, request interception, file upload/download
+  handling, multiple simultaneous sessions, and an accessibility-tree
+  snapshot (the current snapshot is a DOM summary).
+- Launching/supervising the Chromium process itself; the user (or the
+  CLI lane) starts it with `--remote-debugging-port`.
