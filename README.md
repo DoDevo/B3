@@ -7,41 +7,31 @@
 
 **B3 is a professional AI agent for terminals** by MD BIPLOB HOSSAIN.
 
-Open a terminal, type **`b3`**, press Enter — and everything happens
-in that one screen: setup, settings, slash-command suggestions, tool
-work, memory, skills, and results. Just type naturally and B3 does
-the work there until you `/exit`.
+## Just type B3
+
+Open a new terminal and type B3.
+
+```text
+B3
+```
+
+That's it. No need to write py or python3. After the one-time
+clone + installer step below, typing `B3` (or `b3`) is the only way
+you start it. First run goes straight into the setup wizard, then
+the chat screen. Everything happens in that one terminal screen:
+setup, settings, slash suggestions, tool work, memory, skills, and
+results. Just type naturally and B3 does the work until `/exit`.
 
 B3 runs on **Windows, Linux, Android Termux, and macOS**, detects
-your device, updates itself automatically on open when GitHub has
-something new, remembers what matters, and improves through lessons
-and skills.
+your device, updates itself automatically on open, remembers what
+matters, and improves through lessons and skills. It talks to a
+real AI model through an API — **no demo mode, an API key is
+required**. Default: OpenRouter free model `openrouter/free`
+(free key at <https://openrouter.ai/keys>). **Any custom
+OpenAI-compatible API base URL, key, and model works instead.**
+Python standard library only, zero dependencies.
 
-It talks to a real AI model through an API. **There is no demo mode:
-an API key is required.** The default is
-[OpenRouter](https://openrouter.ai) with the free model router
-`openrouter/free`, so a free key works. **Any custom
-OpenAI-compatible API base URL, key, and model can be used instead.**
-
-Python standard library only, zero dependencies. Anyone can clone
-this repository, add their own free API key, and run the agent.
-
-## Features
-
-- One-screen terminal CLI: type `b3`, then just type
-- Slash suggestions while typing: type `/` and pick a command
-  (Tab completes, arrow keys move, Enter runs)
-- Tool-calling work loop: read/write files, list folders, run
-  approved commands, calculate, system info — with clean status
-  lines (`⚙ read_file README.md`, `✓ done`)
-- Write/run actions always ask for your approval first
-- Long-term memory, skills, and self-improvement lessons
-- Auto-upgrade on open plus `b3 upgrade` anytime
-- Any custom OpenAI-compatible base URL, streaming replies, retry
-- Device detection with separate Windows/Linux/Termux installers
-- Settings and model setup inside the CLI (`/settings`, `/setup`)
-
-## Install
+## Install (one time)
 
 ### Windows (PowerShell)
 
@@ -51,15 +41,8 @@ cd B3
 powershell -ExecutionPolicy Bypass -File .\install.ps1
 ```
 
-Then open a terminal and type:
-
-```powershell
-b3
-```
-
-The installer finds Python (or installs it with `winget`), creates a
-`b3` command, adds it to your user PATH, and runs the self-check.
-In `cmd`, run `install.bat` instead.
+Then open a new terminal and type B3. (In cmd, run `install.bat`
+instead of the PowerShell installer.)
 
 ### Linux
 
@@ -69,14 +52,7 @@ cd B3
 bash install.sh
 ```
 
-Then open a terminal and type:
-
-```bash
-b3
-```
-
-(`B3` also works.) The installer installs Python/git if missing
-(apt, dnf, pacman, or apk) and creates `~/.local/bin/b3`.
+Then open a new terminal and type B3.
 
 ### Android Termux
 
@@ -87,13 +63,7 @@ cd B3
 bash install.sh
 ```
 
-Then just type:
-
-```bash
-b3
-```
-
-The installer detects Termux and puts the launcher in `$PREFIX/bin`.
+Then open a new terminal and type B3.
 
 ### macOS
 
@@ -101,24 +71,27 @@ The installer detects Termux and puts the launcher in `$PREFIX/bin`.
 git clone https://github.com/DoDevo/B3.git
 cd B3
 bash install.sh
-b3
 ```
 
-No installer? Run it directly: `python b3.py` or `python -m b3_agent`.
+Then open a new terminal and type B3.
 
-## First run: API setup inside B3
+Installers put both `B3` and `b3` commands on your PATH and run a
+self-check. Developer fallback only: `python b3.py` from the clone.
 
-The first time you type `b3`, B3 guides you through setup in the
-terminal: choose a provider preset (1 OpenRouter free, 2 Custom base
-URL, 3 Local Ollama), paste your API key (hidden), pick a model, and
-B3 tests the connection. Free OpenRouter key:
-<https://openrouter.ai/keys>.
+## First run and settings
 
-Anytime later: `/setup` reruns the wizard, `/settings` opens the
-settings menu, `/model <name>` switches model, `/ping` tests the
-connection. Changes save to `.env` and apply immediately.
+Typing `B3` the first time opens the setup wizard: choose a
+provider (1 OpenRouter free, 2 Custom base URL, 3 Local Ollama),
+paste your API key (hidden), pick a model, and B3 tests the
+connection. Then the chat screen opens. No extra commands.
 
-Custom API example (`.env`):
+Anytime inside B3: `/setup` reruns the wizard, `/settings` opens
+the settings menu (base URL, model, temperature, streaming,
+auto-upgrade, memory, skills, self-improvement), `/model <name>`
+switches model, `/ping` tests the connection. Changes save to
+`.env` and apply immediately.
+
+Custom API in `.env`:
 
 ```text
 B3_API_KEY=your-custom-api-key
@@ -126,48 +99,36 @@ B3_BASE_URL=https://api.example.com/v1
 B3_MODEL=your-model-name
 ```
 
-The base URL may have a trailing slash or be a full
-`.../chat/completions` endpoint. `OPENAI_API_KEY` and
-`OPENAI_BASE_URL` also work. One-run override:
-
-```bash
-b3 --base-url https://api.example.com/v1 --model your-model-name
-```
+Base URL may have a trailing slash or be a full
+`.../chat/completions` endpoint. `OPENAI_API_KEY` /
+`OPENAI_BASE_URL` also work.
 
 ## Upgrade
 
-**B3 updates itself automatically on open** when the GitHub
-repository has something new: it fetches quietly, shows what
-arrived, pulls fast-forward only, runs its self-check, and restarts
-into the new version. Your settings, `.env`, API key, memory, and
-session are kept. If you are offline, B3 opens normally on the
-current version. If you have uncommitted local changes, B3 will not
-overwrite them; it shows a notice instead.
+**B3 updates itself automatically on open** when GitHub has
+something new: quiet fetch, show what arrived, fast-forward pull,
+self-check, restart into the new version. Settings, `.env`, API
+key, memory, and session are kept. Offline: B3 opens normally.
+Uncommitted local changes are never overwritten; B3 shows a notice.
 
-Force an immediate check anytime:
+Force an immediate check:
 
-```bash
-b3 upgrade
+```text
+B3 upgrade
 ```
 
-(`/upgrade` or `/update` inside B3, `/version` shows version + commit.)
-
-Turn auto-upgrade off in `/settings`, with `B3_AUTO_UPGRADE=0`, or
-skip it once with `b3 --no-upgrade`. Manual `b3 upgrade` always works.
+Inside B3: `/upgrade` (alias `/update`), `/version` shows version +
+commit. Turn auto-upgrade off in `/settings`, with
+`B3_AUTO_UPGRADE=0`, or skip once with `B3 --no-upgrade`.
 
 ## Memory
 
-B3 remembers facts, preferences, project context, and lessons in a
-local store on your device only:
-
-- Windows: `%APPDATA%\B3\memory.json`
-- Linux / Termux: `~/.local/share/b3/memory.json`
-- macOS: `~/Library/Application Support/B3/memory.json`
-
-Relevant memories are loaded into context at session start (the
-banner shows how many). Memory is never committed to this repo and
-is only sent as context to your own configured API. Turn it off in
-`/settings`.
+Local long-term memory (facts, preferences, project context,
+lessons), loaded into context at start; banner shows the count.
+Stored on your device only: `%APPDATA%\B3\memory.json` (Windows),
+`~/.local/share/b3/memory.json` (Linux/Termux),
+`~/Library/Application Support/B3/memory.json` (macOS). Never
+committed; only sent as context to your configured API.
 
 ```text
 /remember I prefer short answers with examples
@@ -178,16 +139,11 @@ is only sent as context to your own configured API. Turn it off in
 /memory clear
 ```
 
-The model can also use `remember`, `recall`, and `forget` tools
-while it works.
-
 ## Skills
 
-A skill is a folder with a `SKILL.md` (name, description, when to
-use it, instructions). Built-in skills ship in `skills/`:
-**coding, research, file-organisation, terminal-help**. Your own
-skills live in the data-directory `skills/` folder and override or
-add to built-ins.
+Built-in skills in `skills/`: **coding, research,
+file-organisation, terminal-help**. User skills in the data
+folder `skills/` override/add to built-ins.
 
 ```text
 /skills
@@ -196,13 +152,7 @@ add to built-ins.
 /skill rollback my-skill
 ```
 
-The model can load a matching skill itself with the `load_skill`
-tool. The banner shows the active skill.
-
 ## Self-improvement
-
-B3 gets better through memory and skills — never by silently
-rewriting its own code.
 
 ```text
 /learn Running tests first caught the bug early
@@ -210,108 +160,79 @@ rewriting its own code.
 /improve
 ```
 
-`/improve` reviews recent work, failures, and lessons, then proposes
-new memory entries and a draft skill. **Nothing is saved until you
-approve it.** Saved skills are versioned (`SKILL.md.bak`), so
-`/skill rollback <name>` undoes a bad lesson. Toggle it in
-`/settings`.
+`/improve` proposes memory/skill improvements from recent work.
+Nothing is saved until you approve. B3 never silently rewrites its
+own code; saved skills keep a `SKILL.md.bak` for rollback.
 
 ## Commands
 
-Type `/` in B3 and suggestions appear as you type.
+Type `/` and suggestions appear as you type (Tab completes, arrows
+move, Enter runs).
 
 | Command | What it does |
 | --- | --- |
 | `/help` | Show help |
-| `/settings` | Settings menu (model, streaming, memory, upgrade...) |
-| `/setup` | Model setup wizard with connection test |
-| `/model [name]` | Show or change the model |
-| `/ping` | Test the API connection |
-| `/upgrade`, `/update` | Update B3 from GitHub now |
-| `/version` | Version and commit |
-| `/remember <text>` | Remember a fact |
-| `/memory ...` | List/search/forget/export/clear memory |
-| `/skills`, `/skill <name>` | List/activate skills |
-| `/learn`, `/lessons`, `/improve` | Lessons and self-review |
-| `/calc 2+3*4` | Safe calculator |
-| `/sys`, `/platform` | Device and install information |
-| `/read <file>` | Read a local text file |
-| `/run <command>` | Run a command, only after approval |
+| `/settings`, `/setup` | Settings menu / setup wizard |
+| `/model [name]`, `/ping` | Model / connection test |
+| `/upgrade`, `/version` | Update now / version + commit |
+| `/remember`, `/memory` | Long-term memory |
+| `/skills`, `/skill <name>` | Skills |
+| `/learn`, `/lessons`, `/improve` | Self-improvement |
+| `/calc`, `/sys`, `/platform` | Calculator / device info |
+| `/read <file>`, `/run <command>` | Files / approved commands |
 | `/usage`, `/history`, `/clear`, `/save` | Session tools |
 | `/exit` | Quit B3 |
 
-Anything else: just type naturally and B3 does the work in the same
-terminal, using tools when needed.
-
-```bash
-b3 --ask "Explain Linux in one line"  # one question, then exit
-b3 --platform                         # device + install steps
-b3 --check                            # self-test, no API key needed
-b3 --continue                         # continue the saved session
+```text
+B3 --ask "Explain Linux in one line"
+B3 --platform
+B3 --check
+B3 --continue
 ```
 
 ## Configuration
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
-| `B3_API_KEY` | - (required) | API key (`OPENAI_API_KEY` also works) |
-| `B3_BASE_URL` | `https://openrouter.ai/api/v1` | Any OpenAI-compatible base URL |
-| `B3_MODEL` | `openrouter/free` | Model name |
-| `B3_TEMPERATURE` | `0.7` | Sampling temperature |
+| `B3_API_KEY` | - (required) | API key |
+| `B3_BASE_URL` | `https://openrouter.ai/api/v1` | Any custom base URL |
+| `B3_MODEL` | `openrouter/free` | Model |
+| `B3_TEMPERATURE` | `0.7` | Temperature |
 | `B3_STREAM` | `true` | Streaming replies |
 | `B3_AUTO_UPGRADE` | `true` | Auto-upgrade on open |
-| `B3_MEMORY` | `true` | Long-term memory |
-| `B3_SKILLS` | `true` | Skills system |
-| `B3_SELF_IMPROVE` | `true` | Self-improvement |
-| `B3_MAX_TOKENS` | - | Maximum reply tokens |
-| `B3_TIMEOUT` | `120` | API timeout in seconds |
-| `B3_MAX_RETRIES` | `3` | Retries on transient API errors |
-| `B3_SYSTEM_PROMPT` | built in | Custom system prompt |
+| `B3_MEMORY` / `B3_SKILLS` / `B3_SELF_IMPROVE` | `true` | Feature toggles |
+| `B3_MAX_TOKENS`, `B3_TIMEOUT`, `B3_MAX_RETRIES` | - / `120` / `3` | Advanced |
+| `B3_SYSTEM_PROMPT` | built in | System prompt |
 
 ## Architecture
 
 ```text
 B3/
   b3.py                    Thin launcher
-  b3_agent/
-    config.py              Settings, .env, custom base URL
-    platform_detect.py     Windows / Linux / Termux / macOS
-    client.py              API client: tools, retry, streaming
-    tools.py               Calculator, files, commands, system
-    session.py             History, token usage, persistence
-    memory.py              Long-term local memory
-    skills.py              Skill loading, save, rollback
-    self_improve.py        Lessons and improvement proposals
-    updater.py             Auto/manual self-upgrade
-    prompt.py              Slash suggestions while typing
-    agent.py               Commands and tool-calling work loop
-    cli.py                 Banner, settings, setup, chat loop
-  skills/                  Built-in skills (SKILL.md each)
-  install.sh               Linux + Termux installer (b3 and B3)
-  install.ps1, install.bat Windows installers
-  tests/test_b3.py         Unit tests (API/git mocked)
-  .github/workflows/test.yml  CI: Linux + Windows, Python 3.10-3.12
+  b3_agent/                config, platform, client, tools, session,
+                           memory, skills, self_improve, updater,
+                           prompt (slash suggestions), agent, cli
+  skills/                  Built-in SKILL.md skills
+  install.sh               Linux + Termux (B3 and b3 launchers)
+  install.ps1, install.bat Windows (B3 and b3 launchers)
+  tests/test_b3.py         Tests (API/git mocked)
+  .github/workflows/test.yml  CI Linux + Windows, Python 3.10-3.12
 ```
 
-## Development and testing
+## Testing
 
 ```bash
-python b3.py --check
-python -m unittest discover -s tests -v
+B3 --check
 ```
 
-Every push is tested by GitHub Actions on Ubuntu (Python 3.10,
-3.11, 3.12) and Windows (Python 3.12). Tests mock the API and git,
-so no real key or network is needed in CI.
+Developers: `python -m unittest discover -s tests -v`. CI runs on
+Ubuntu (3.10/3.11/3.12) and Windows (3.12), mocking API and git.
 
 ## Security
 
-- Never commit your `.env` or share your API key.
-- Memory and sessions stay on your device.
-- `/run` and file writes always need your explicit approval.
-- The calculator never uses `eval`.
-- Upgrades are fast-forward only and never overwrite local changes.
-- See [SECURITY.md](SECURITY.md).
+Never commit `.env` or share your key. Memory/sessions stay local.
+Write/run tools always need approval. Calculator never uses
+`eval`. Upgrades are fast-forward only. See [SECURITY.md](SECURITY.md).
 
 ## Licence
 
