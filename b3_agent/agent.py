@@ -150,6 +150,22 @@ class Agent:
 
     def _refresh_system_context(self, query=""):
         parts = [self.config.system_prompt]
+        persona = getattr(self.config, "persona", "default")
+        if persona and persona != "default":
+            try:
+                from .profiles import PERSONAS
+                text = PERSONAS.get(persona, "")
+                if text:
+                    parts.append(str(text))
+            except Exception:
+                parts.append("Persona: " + persona)
+        try:
+            from .context_files import load_context
+            loaded = load_context()
+            if loaded:
+                parts.append(str(loaded))
+        except Exception:
+            pass
         if self.config.memory_enabled and self.memory is not None:
             context = self.memory.context_text(query=query)
             if context:
@@ -228,6 +244,12 @@ class Agent:
             getter = getattr(self._plugin_manager, "openai_tools", None)
             if callable(getter):
                 tools.extend(getter())
+        except Exception:
+            pass
+        try:
+            import os
+            from .webtools import openai_tools as web_tools
+            tools.extend(web_tools(os.environ))
         except Exception:
             pass
         return tools
