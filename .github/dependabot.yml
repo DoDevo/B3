@@ -1,0 +1,35 @@
+# Dependabot: B3 has no runtime dependencies, so the only things that
+# can go stale are the CI actions, the Docker base image, and the
+# build-system requirement in pyproject.toml. Keep those current with
+# small weekly grouped PRs instead of surprise breakage.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    groups:
+      actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: "ci"
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "packaging"
+
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
+    open-pull-requests-limit: 2
+    commit-message:
+      prefix: "packaging"
