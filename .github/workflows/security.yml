@@ -4,17 +4,20 @@
 # audit in the usual sense, so this workflow focuses on what can
 # actually bite this repository:
 #
-#   secrets       gitleaks over the full history (provider API keys
-#                 are the crown jewels here; .env must never land)
-#   codeql        GitHub CodeQL for Python (injection, path traversal,
-#                 unsafe deserialization in agent/tool code)
-#   dependencies  proves pyproject still declares zero runtime
-#                 dependencies, then pip-audits the build/test
-#                 environment and any requirements files that appear
-#   static        bandit at medium+ severity/confidence, reported as
-#                 an artifact (non-blocking until a baseline exists)
-#   packaging     hadolint on the Dockerfile and `docker compose
-#                 config` validation for both compose files
+#   secrets            gitleaks over the full history (provider API
+#                      keys are the crown jewels; .env must never land)
+#   codeql             GitHub CodeQL for Python (injection, path
+#                      traversal, unsafe deserialization in tool code)
+#   dependencies       proves pyproject still declares zero runtime
+#                      dependencies, then pip-audits the build/test
+#                      environment and any requirements files
+#   dependency-review  PR-only: flags vulnerable dependencies a PR adds
+#   static             bandit at medium+ severity/confidence, reported
+#                      as an artifact (non-blocking until a baseline)
+#   packaging          hadolint, compose validation, and a real Docker
+#                      build + smoke test of the image
+#   nix                builds the flake package and smoke-tests it
+#   workflows          actionlint over every workflow file
 #
 # Runs on pushes to main, pull requests, weekly (so new CVEs and new
 # gitleaks/CodeQL rules surface even in quiet weeks), and manually.
@@ -34,7 +37,9 @@ permissions:
 
 concurrency:
   group: security-${{ github.ref }}
-  cancel-in-progress: true
+  # Only PR runs cancel each other; main runs always finish so there
+  # is a completed scan for the branch even during commit bursts.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   secrets:
@@ -83,7 +88,7 @@ jobs:
         run: |
           set -euo pipefail
           python - <<'PY'
-          import sys, tomllib
+          import tomllib
           data = tomllib.load(open("pyproject.toml", "rb"))
           deps = data["project"].get("dependencies", [])
           print("runtime dependencies:", deps or "(none)")
@@ -106,6 +111,21 @@ jobs:
             echo "Auditing $req"
             pip-audit --strict --desc -r "$req"
           done
+
+  dependency-review:
+    name: Dependency review (PR)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Review dependency changes
+        uses: actions/dependency-review-action@v4
+        with:
+          fail-on-severity: moderate
+          comment-summary-in-pr: on-failure
 
   static:
     name: Static analysis (bandit, report-only)
@@ -143,7 +163,7 @@ jobs:
           retention-days: 14
 
   packaging:
-    name: Packaging checks (hadolint + compose)
+    name: Packaging checks (hadolint + compose + image build)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -158,3 +178,44 @@ jobs:
           set -euo pipefail
           docker compose -f docker-compose.yml config --quiet
           docker compose -f docker-compose.yml -f docker-compose.windows.yml config --quiet
+      - name: Build and smoke-test the image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker build -t b3:ci .
+          docker run --rm b3:ci --platform
+          docker run --rm --entrypoint B3 b3:ci --help > /dev/null
+          # The image must not contain secrets or VCS state.
+          docker run --rm --entrypoint sh b3:ci -c '
+            test ! -e /app/.env && test ! -e /app/.git && echo "image is clean"'
+
+  nix:
+    name: Nix flake build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Nix
+        uses: cachix/install-nix-action@v27
+        with:
+          nix_path: nixpkgs=channel:nixos-25.05
+      - name: Build the flake package and smoke-test it
+        shell: bash
+        env:
+          NIXPKGS_ALLOW_UNFREE: "1"
+        run: |
+          set -euo pipefail
+          nix build --impure .#default --print-build-logs
+          ./result/bin/b3 --platform
+          ./result/bin/B3 --help > /dev/null
+
+  workflows:
+    name: Workflow lint (actionlint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint workflow files
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm -v "$PWD:/repo" -w /repo \
+            rhysd/actionlint:latest -color -shellcheck= -pyflakes=
