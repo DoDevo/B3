@@ -21,6 +21,7 @@ import subprocess
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from .mcp_http import transport_from_config
 from .platform_detect import data_dir
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -45,7 +46,7 @@ def load_mcp_config(root: Optional[Path] = None) -> Dict[str, Dict[str, Any]]:
         if isinstance(cfg, dict)
         and cfg.get("enabled", True)
         and not cfg.get("disabled")
-        and cfg.get("command")
+        and (cfg.get("command") or cfg.get("url"))
     }
 
 
@@ -266,13 +267,13 @@ class McpManager:
         self._loaded = True
         for name, cfg in load_mcp_config(self.root).items():
             transport = (self.transport_factory(name, cfg)
-                         if self.transport_factory else None)
+                         if self.transport_factory else (transport_from_config(name, cfg) if cfg.get("url") else None))
             client = McpClient(name, cfg, transport=transport)
             try:
                 client.connect()
                 self.clients[name] = client
             except Exception as exc:
-                self.errors.append(f"MCP server {name}: {exc}")
+                self.errors.append(f"MCP server {name}: {exc}" + ((" Authorize at: " + str(getattr(exc, "authorization_url", ""))) if getattr(exc, "authorization_url", "") else ""))
                 client.close()
 
     def tools(self) -> List[Dict[str, Any]]:
