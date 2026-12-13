@@ -94,3 +94,30 @@ def run_command(command, timeout=30, max_output=4000):
         suffix = "(exit code " + str(completed.returncode) + ")"
         output = (output + "\n" + suffix).strip()
     return output or "(no output)"
+
+
+def write_text_file(path, content):
+    """Write a text file, creating parent folders.
+
+    Only call this after explicit human approval (see Agent tools).
+    """
+    target = Path(path).expanduser()
+    if target.parent and str(target.parent) not in ("", "."):
+        target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(str(content), encoding="utf-8")
+    return "Wrote " + str(len(str(content))) + " characters to " + str(target)
+
+
+def list_directory(path=".", max_entries=100):
+    """List a directory, folders first, capped at max_entries."""
+    target = Path(path or ".").expanduser()
+    if not target.is_dir():
+        raise FileNotFoundError("No such directory: " + str(path))
+    entries = sorted(
+        target.iterdir(), key=lambda item: (not item.is_dir(), item.name.lower()))
+    lines = []
+    for entry in entries[:max_entries]:
+        lines.append(entry.name + ("/" if entry.is_dir() else ""))
+    if len(entries) > max_entries:
+        lines.append("... and " + str(len(entries) - max_entries) + " more")
+    return "\n".join(lines) if lines else "(empty directory)"
