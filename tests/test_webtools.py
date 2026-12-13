@@ -295,9 +295,9 @@ class ToolsetTests(unittest.TestCase):
 
     def test_openai_tools_hide_unconfigured_tools(self):
         names = [spec["function"]["name"] for spec in webtools.openai_tools(env={})]
-        self.assertEqual(names, ["web_fetch"])
+        self.assertEqual(names, ["web_fetch", "web_extract"])
         everything = webtools.openai_tools(env={}, include_unavailable=True)
-        self.assertEqual(len(everything), 6)
+        self.assertEqual(len(everything), 9)
         self.assertEqual(set(webtools.TOOLSETS), {"web", "vision", "voice"})
 
     def test_call_tool_dispatch_and_unknown_name(self):
@@ -306,6 +306,69 @@ class ToolsetTests(unittest.TestCase):
         result = webtools.call_tool("nope", {}, env={})
         self.assertFalse(result["ok"])
         self.assertIn("Unknown", result["error"])
+
+
+if __name__ == "__main__":
+pass
+class ExtraToolTests(unittest.TestCase):
+    def test_extract_links_resolves_and_dedupes(self):
+        links = webtools.extract_links(
+            "<a href='/a'>a</a><a href='https://x.example/b#frag'>b</a>"
+            "<a href='/a'>again</a><a href='mailto:a@b.c'>mail</a>",
+            base_url="https://site.example/dir/page")
+        self.assertEqual(links, ["https://site.example/a", "https://x.example/b"])
+
+    def test_web_extract_batches_and_caps_at_five(self):
+        calls = []
+        opener = recording_opener(
+            [FakeResponse("<p>page %d</p>" % i) for i in range(5)], calls)
+        urls = ["https://example.com/%d" % i for i in range(7)]
+        with public_dns():
+            result = webtools.web_extract(urls, opener=opener)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["count"], 5)
+        self.assertEqual(result["succeeded"], 5)
+        self.assertEqual(len(calls), 5)
+
+    def test_image_edit_sends_multipart(self):
+        calls = []
+        reply = {"data": [{"url": "https://img.example/edited.png"}]}
+        opener = recording_opener([json_response(reply)], calls)
+        result = webtools.image_edit(b"\x89PNG fake", "make it blue",
+                                     opener=opener, env=API_ENV)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["images"][0]["url"],
+                         "https://img.example/edited.png")
+        request = calls[0][0]
+        self.assertEqual(request.full_url, "https://api.example/v1/images/edits")
+        self.assertIn(b"make it blue", request.data)
+        self.assertIn(b'filename="image.png"', request.data)
+
+    def test_video_describe_uses_video_url_content(self):
+        calls = []
+        reply = {"choices": [{"message": {"content": "A train passes."}}]}
+        opener = recording_opener([json_response(reply)], calls)
+        result = webtools.video_describe("https://example.com/clip.mp4",
+                                         opener=opener, env=API_ENV)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["description"], "A train passes.")
+        payload = json.loads(calls[0][0].data)
+        content = payload["messages"][0]["content"]
+        self.assertEqual(content[1]["type"], "video_url")
+        self.assertEqual(content[1]["video_url"]["url"],
+                         "https://example.com/clip.mp4")
+
+    def test_extra_tools_registered(self):
+        ready = webtools.availability(env={})
+        self.assertTrue(ready["web_extract"])
+        self.assertFalse(ready["image_edit"])
+        self.assertIn("web_extract", webtools.TOOLSETS["web"])
+        self.assertIn("video_describe", webtools.TOOLSETS["vision"])
+        result = webtools.call_tool("image_edit",
+                                    {"image": "/no.png", "prompt": "x"}, env={})
+        self.assertFalse(result["ok"])
+
+
 
 
 if __name__ == "__main__":
