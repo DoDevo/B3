@@ -10,4 +10,5 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
+echo Open a new terminal and type B3.
 pause
