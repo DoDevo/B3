@@ -26,6 +26,7 @@ from .tools import (
     system_info, write_text_file)
 from .approval import ApprovalGate, Decision, check_read_path, propose_write, scan_mcp_tools, sanitize_tool_schema
 from .backends import make_backend
+from .terminal_session import ShellSession
 from .i18n import get_translator
 from .render import Renderer
 from .security import injection_warnings, mark_untrusted, redact_secrets, scan_before_write
@@ -207,7 +208,7 @@ class Agent:
         self.translator = get_translator(getattr(self.config, "language", "en") or "en")
         self.renderer = Renderer()
         try:
-            self.backend = make_backend(self.config, approve=self.approve_action)
+            self.backend = make_backend(self.config, approve=self.approve_action); self.shell_session = ShellSession()
         except Exception:
             self.backend = None
         try:
@@ -356,9 +357,9 @@ class Agent:
             try:
                 self._external_tools()
                 manager = self._mcp_manager if name.startswith("mcp__") else self._plugin_manager
-                return str(manager.call(name, arguments))
+                return mark_untrusted(str(manager.call(name, arguments)), source=name)
             except Exception as exc:
-                return "External tool failed: " + str(exc)
+                return "External tool failed: " + str(exc) + ((" Authorize at: " + str(getattr(exc, "authorization_url", ""))) if getattr(exc, "authorization_url", "") else "")
         if name in ("write_file", "write_text_file"):
             try:
                 CheckpointStore().snapshot(str(arguments.get("path", "")), reason="write_text_file")
@@ -427,7 +428,7 @@ class Agent:
             if self.backend is not None and getattr(self.config, "backend", "local") not in ("", "local"):
                 result = self.backend.run(str(command))
                 return redact_secrets(str(getattr(result, "stdout", "") or "") + str(getattr(result, "stderr", "") or "") or str(result))
-            return redact_secrets(run_command(command))
+            shell_result = getattr(self, "shell_session", None).run(str(command)) if getattr(self, "shell_session", None) else None; return redact_secrets(((shell_result.stdout or "") + (shell_result.stderr or "")) if shell_result else run_command(command))
         except (FileNotFoundError, OSError, ValueError) as error:
             return "Error: " + str(error)
         if name in _EXTRA_TOOL_NAMES:
@@ -747,7 +748,7 @@ class Agent:
                 if not argument:
                     return "Usage: /read <file>"
                 try:
-                    return read_text_file(argument)
+                    return self.execute_tool("read_file", {"path": argument})
                 except (FileNotFoundError, OSError) as error:
                     return "Error: " + str(error)
             if command == "/run":
@@ -756,7 +757,7 @@ class Agent:
                 if not self._approved("run_command " + argument):
                     return ("Refused: /run requires human approval, "
                             "and approval was not given.")
-                return run_command(argument)
+                return self.execute_tool("run_command", {"command": argument})
             if command == "/model":
                 if argument:
                     self.config.model = argument
