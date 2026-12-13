@@ -147,3 +147,25 @@ class CheckpointStore:
             lines.append(f"- {item['id']}  {when}  {item['path']}  ({item.get('reason', 'edit')})")
         lines.append("Use /undo to restore the most recent checkpoint.")
         return "\n".join(lines)
+
+def restore_checkpoint(store, entry_id):
+    """Restore one named checkpoint, for /checkpoints <id>.
+
+    Returns the restored entry, or None when the id is unknown so the
+    caller can show the list instead of guessing. The entry is removed
+    after a successful restore, matching undo_last() semantics.
+    """
+    items = store._load()
+    for index, entry in enumerate(items):
+        if str(entry.get("id")) != str(entry_id):
+            continue
+        target = Path(entry.get("path", ""))
+        if entry.get("existed") and entry.get("stored"):
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(store.root / entry["stored"], target)
+        elif target.is_file():
+            target.unlink()
+        del items[index]
+        store._save(items)
+        return entry
+    return None
