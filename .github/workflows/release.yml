@@ -1,0 +1,212 @@
+# Tag release for B3.
+#
+# How a release happens (see docs/PACKAGING.md and docs/RELEASE.md):
+#   1. Bump the version in pyproject.toml AND flake.nix, add the
+#      CHANGELOG.md heading, merge to main, wait for green CI.
+#   2. Tag it:  git tag v0.3.0 && git push origin v0.3.0
+#   3. This workflow re-runs the tests, builds the source archives
+#      and wheel, writes SHA256SUMS.txt, creates the GitHub release,
+#      and pushes the container image to GHCR.
+#
+# A manual run (workflow_dispatch) is a dry run: it builds and uploads
+# the same artifacts to the workflow run, but publishes nothing.
+#
+# Prerelease tags such as v0.3.0-rc1 must match the pyproject version
+# exactly (0.3.0-rc1); they are marked prerelease on GitHub and do
+# not move the container image's `latest` tag.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Verify and build artifacts
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Resolve and cross-check the version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          pyproject_version="$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")"
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            tag="$GITHUB_REF_NAME"
+            version="${tag#v}"
+            if [ "$version" != "$pyproject_version" ]; then
+              echo "::error::Tag $tag does not match pyproject.toml version $pyproject_version. Bump pyproject.toml (and flake.nix) before tagging."
+              exit 1
+            fi
+            if ! grep -Eq "^## \\[?${version//./\\.}\\]?([[:space:]]|$)" CHANGELOG.md; then
+              echo "::error::CHANGELOG.md has no '## $version' heading. Add release notes before tagging."
+              exit 1
+            fi
+            if ! grep -Fq "version = \"$version\"" flake.nix; then
+              echo "::error::flake.nix version is not $version. Bump it together with pyproject.toml."
+              exit 1
+            fi
+          else
+            version="$pyproject_version"
+            tag="v$version"
+            echo "Dry run from $GITHUB_REF_NAME: building $tag artifacts, publishing nothing."
+          fi
+          case "$version" in
+            *-*) prerelease=true ;;
+            *) prerelease=false ;;
+          esac
+          {
+            echo "version=$version"
+            echo "tag=$tag"
+            echo "prerelease=$prerelease"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Run the test suite
+        run: python -m unittest discover -s tests -v
+
+      - name: Smoke-test the CLI entry points
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m compileall -q b3.py b3_agent
+          python b3.py --help > /dev/null
+          python b3.py --platform
+
+      - name: Build release artifacts and checksums
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          # Source archives from the tagged tree (what installers and
+          # offline users download), plus a wheel for pip users. The
+          # wheel build fetches setuptools via build isolation; B3
+          # itself has no runtime dependencies to bundle.
+          git archive --format=tar.gz --prefix="b3-$VERSION/" \
+            -o "dist/b3-$VERSION.tar.gz" HEAD
+          git archive --format=zip --prefix="b3-$VERSION/" \
+            -o "dist/b3-$VERSION.zip" HEAD
+          python -m pip wheel . --no-deps --wheel-dir dist
+          cd dist
+          sha256sum b3-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          sha256sum --check SHA256SUMS.txt
+
+      - name: Build and smoke-test the container image
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker build \
+            --build-arg "B3_VERSION=$VERSION" \
+            --build-arg "VCS_REF=$GITHUB_SHA" \
+            -t "b3:$VERSION" .
+          docker run --rm "b3:$VERSION" --platform
+          docker run --rm --entrypoint B3 "b3:$VERSION" --help > /dev/null
+          docker compose -f docker-compose.yml config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.windows.yml config --quiet
+
+      - name: Upload artifacts to the workflow run
+        uses: actions/upload-artifact@v4
+        with:
+          name: b3-${{ steps.version.outputs.version }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+  publish:
+    name: Publish GitHub release
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download built artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: b3-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Create or update the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+          PRERELEASE: ${{ needs.build.outputs.prerelease }}
+        run: |
+          set -euo pipefail
+          ls -l dist
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            echo "Release $TAG already exists; replacing its assets."
+            gh release upload "$TAG" dist/* --clobber
+          else
+            args=(--title "B3 $TAG" --generate-notes --verify-tag)
+            if [ "$PRERELEASE" = "true" ]; then
+              args+=(--prerelease)
+            fi
+            gh release create "$TAG" dist/* "${args[@]}"
+          fi
+
+  image:
+    name: Publish container image to GHCR
+    needs: build
+    if: github.ref_type == 'tag'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Compute image tags
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=raw,value=${{ needs.build.outputs.version }}
+            type=raw,value=latest,enable=${{ needs.build.outputs.prerelease == 'false' }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            B3_VERSION=${{ needs.build.outputs.version }}
+            VCS_REF=${{ github.sha }}
