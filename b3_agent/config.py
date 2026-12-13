@@ -77,7 +77,14 @@ class Config:
     max_tokens: int | None = None
     timeout: float = 120.0
     max_retries: int = 3
-    stream: bool = True; provider: str = "openrouter"; fallback_model: str = ""; approval_policy: str = "ask-write-run"; toolsets: str = ""; token_budget: int = 0; persona: str = "default"; plugins_enabled: str = ""
+    stream: bool = True
+    provider: str = "openrouter"
+    fallback_model: str = ""
+    approval_policy: str = "ask-write-run"
+    toolsets: str = ""
+    token_budget: int = 0
+    persona: str = "default"
+    plugins_enabled: str = ""
     auto_upgrade: bool = True
     memory_enabled: bool = True
     skills_enabled: bool = True
@@ -102,7 +109,13 @@ class Config:
             max_tokens=_as_int(max_tokens, None) if max_tokens else None,
             timeout=_as_float(env.get("B3_TIMEOUT"), 120.0),
             max_retries=max(0, _as_int(env.get("B3_MAX_RETRIES"), 3)),
-            stream=_as_bool(env.get("B3_STREAM"), True), provider=env.get("B3_PROVIDER", "openrouter").strip() or "openrouter", fallback_model=env.get("B3_FALLBACK_MODEL", "").strip(), approval_policy=env.get("B3_APPROVAL_POLICY", "ask-write-run").strip() or "ask-write-run", toolsets=env.get("B3_TOOLSETS", "").strip(), token_budget=max(0, _as_int(env.get("B3_TOKEN_BUDGET"), 0)), persona=env.get("B3_PERSONA", "default").strip() or "default", plugins_enabled=env.get("B3_PLUGINS_ENABLED", "").strip(),
+            provider=env.get("B3_PROVIDER", "openrouter"),
+            fallback_model=env.get("B3_FALLBACK_MODEL", ""),
+            approval_policy=env.get("B3_APPROVAL_POLICY", "ask-write-run"),
+            toolsets=env.get("B3_TOOLSETS", ""),
+            token_budget=_as_int(env.get("B3_TOKEN_BUDGET"), 0),
+            persona=env.get("B3_PERSONA", "default"),
+            plugins_enabled=env.get("B3_PLUGINS_ENABLED", ""),
             auto_upgrade=_as_bool(env.get("B3_AUTO_UPGRADE"), True),
             memory_enabled=_as_bool(env.get("B3_MEMORY"), True),
             skills_enabled=_as_bool(env.get("B3_SKILLS"), True),
@@ -147,7 +160,12 @@ class Config:
             "Model: " + self.model,
             "API key: " + self.masked_key(),
             "Temperature: " + str(self.temperature),
-            "Streaming: " + on_off(self.stream), "Provider: " + self.provider, "Fallback model: " + (self.fallback_model or "(none)"), "Approval policy: " + self.approval_policy, "Persona: " + self.persona, "Token budget: " + stream),
+            "Streaming: " + on_off(self.stream),
+            "Provider: " + (getattr(self, "provider", "") or "custom"),
+            "Fallback model: " + (getattr(self, "fallback_model", "") or "(none)"),
+            "Approval policy: " + getattr(self, "approval_policy", "ask-write-run"),
+            "Persona: " + getattr(self, "persona", "default"),
+            "Token budget: " + (str(self.token_budget) if getattr(self, "token_budget", 0) else "(none)"),
             "Auto-upgrade: " + on_off(self.auto_upgrade),
             "Memory: " + on_off(self.memory_enabled),
             "Skills: " + on_off(self.skills_enabled),
@@ -166,7 +184,14 @@ class Config:
             "B3_BASE_URL=" + self.base_url,
             "B3_MODEL=" + self.model,
             "B3_TEMPERATURE=" + str(self.temperature),
-            "B3_STREAM=" + str(self.stream).lower(), "B3_PROVIDER=" + self.provider, "B3_FALLBACK_MODEL=" + self.fallback_model, "B3_APPROVAL_POLICY=" + self.approval_policy, "B3_TOOLSETS=" + self.toolsets, "B3_TOKEN_BUDGET=" + str(self.token_budget), "B3_PERSONA=" + self.persona, "B3_PLUGINS_ENABLED=" + self.plugins_enabled,
+            f"B3_STREAM={'1' if self.stream else '0'}",
+            f"B3_PROVIDER={getattr(self, 'provider', 'openrouter')}",
+            f"B3_FALLBACK_MODEL={getattr(self, 'fallback_model', '')}",
+            f"B3_APPROVAL_POLICY={getattr(self, 'approval_policy', 'ask-write-run')}",
+            f"B3_TOOLSETS={getattr(self, 'toolsets', '')}",
+            f"B3_TOKEN_BUDGET={getattr(self, 'token_budget', 0)}",
+            f"B3_PERSONA={getattr(self, 'persona', 'default')}",
+            f"B3_PLUGINS_ENABLED={getattr(self, 'plugins_enabled', '')}",
             "B3_AUTO_UPGRADE=" + str(self.auto_upgrade).lower(),
             "B3_MEMORY=" + str(self.memory_enabled).lower(),
             "B3_SKILLS=" + str(self.skills_enabled).lower(),
