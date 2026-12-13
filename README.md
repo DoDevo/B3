@@ -45,7 +45,7 @@ Windows (PowerShell):
 git clone https://github.com/DoDevo/B3.git; cd B3; powershell -ExecutionPolicy Bypass -File .\install.ps1; B3
 ```
 
-Docs: [Documentation](docs/README.md) · [Commands](docs/commands.md) · [Configuration](docs/configuration.md) · [Security](docs/security.md) · [Providers](docs/providers.md) · [Skills](docs/skills.md) · [MCP](docs/mcp.md) · [Plugins](docs/plugins.md)
+Docs: [Documentation](docs/ARCHITECTURE.md) · [Commands](docs/FAQ.md) · [Configuration](docs/INSTALL.md) · [Security](docs/SECURITY-GUIDE.md) · [Providers](docs/MIGRATION.md) · [Skills](docs/SKILLS.md) · [MCP](docs/MCP-PLUGINS.md) · [Plugins](docs/CATALOG.md)
 
 ## Install (one time, step by step)
 
