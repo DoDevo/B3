@@ -1,12 +1,17 @@
-"""Tests for b3_agent.i18n, the locale tables, catalogs and website."""
+"""Tests for b3_agent.i18n, the locale tables, catalogs and website.
+
+Written with unittest because that is what B3 CI runs
+(``python -m unittest discover -s tests``); no third-party test
+dependencies are needed.
+"""
 
 from __future__ import annotations
 
 import json
 import re
+import tempfile
+import unittest
 from pathlib import Path
-
-import pytest
 
 from b3_agent.i18n import (
     available_locales,
@@ -27,119 +32,110 @@ def read_json(relative: str):
     return json.loads((ROOT / relative).read_text(encoding="utf-8"))
 
 
-# --- locale selection ---------------------------------------------------
+class LocaleSelectionTests(unittest.TestCase):
+    def test_normalize_locale(self):
+        cases = [
+            ("en", "en"),
+            ("en_US.UTF-8", "en"),
+            ("bn", "bn"),
+            ("bn_BD.UTF-8", "bn"),
+            ("bn-BD", "bn"),
+            ("Bangla", "bn"),
+            ("Bengali", "bn"),
+            ("fr", "en"),
+            ("", "en"),
+            (None, "en"),
+        ]
+        for value, expected in cases:
+            with self.subTest(value=value):
+                self.assertEqual(normalize_locale(value), expected)
+
+    def test_detect_locale_prefers_b3_variables(self):
+        env = {"LANG": "en_US.UTF-8", "B3_LOCALE": "bn_BD.UTF-8"}
+        self.assertEqual(detect_locale(env), "bn")
+        self.assertEqual(detect_locale({"LANG": "bn_BD.UTF-8"}), "bn")
+        self.assertEqual(detect_locale({}), "en")
 
 
-@pytest.mark.parametrize(
-    ("value", "expected"),
-    [
-        ("en", "en"),
-        ("en_US.UTF-8", "en"),
-        ("bn", "bn"),
-        ("bn_BD.UTF-8", "bn"),
-        ("bn-BD", "bn"),
-        ("Bangla", "bn"),
-        ("Bengali", "bn"),
-        ("fr", "en"),
-        ("", "en"),
-        (None, "en"),
-    ],
-)
-def test_normalize_locale(value, expected):
-    assert normalize_locale(value) == expected
+class TranslationTests(unittest.TestCase):
+    def test_english_and_bangla_core_messages(self):
+        english = get_translator("en")
+        bangla = get_translator("bn")
+        self.assertIn("ready", english("app.ready"))
+        self.assertNotEqual(bangla("app.ready"), english("app.ready"))
+        self.assertEqual(bangla.locale, "bn")
+
+    def test_placeholders_are_filled_by_name(self):
+        bangla = get_translator("bn")
+        rendered = bangla("catalog.found", count=4, kind="skills")
+        self.assertIn("4", rendered)
+        self.assertNotIn("{count}", rendered)
+
+    def test_missing_placeholder_value_does_not_crash(self):
+        self.assertIn("{count}", get_translator("en")("catalog.found"))
+
+    def test_unknown_locale_and_key_fall_back(self):
+        translator = get_translator("xx")
+        self.assertEqual(translator.locale, "en")
+        self.assertEqual(translator("no.such.key"), "no.such.key")
+        self.assertEqual(translator("no.such.key", default="Fallback"), "Fallback")
+        self.assertEqual(translate("app.goodbye", locale="en"), "Goodbye.")
+
+    def test_available_locales_include_english_and_bangla(self):
+        self.assertTrue({"en", "bn"} <= set(available_locales(ROOT / "locales")))
+
+    def test_partial_locale_file_falls_back_to_english(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "en.json").write_text(
+                json.dumps({"only.english": "Only in English"}), encoding="utf-8"
+            )
+            (folder / "bn.json").write_text(
+                json.dumps({"app.ready": "প্রস্তুত", "extra": {"deep": "গভীর"}}),
+                encoding="utf-8",
+            )
+            messages = load_locale("bn", directory=folder)
+        self.assertEqual(messages["app.ready"], "প্রস্তুত")
+        self.assertEqual(messages["only.english"], "Only in English")
+        self.assertEqual(messages["extra.deep"], "গভীর")
+
+    def test_broken_locale_file_is_ignored(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "bn.json").write_text("{not json", encoding="utf-8")
+            messages = load_locale("bn", directory=folder)
+        self.assertTrue(messages["app.goodbye"])
 
 
-def test_detect_locale_prefers_b3_variables():
-    env = {"LANG": "en_US.UTF-8", "B3_LOCALE": "bn_BD.UTF-8"}
-    assert detect_locale(env) == "bn"
-    assert detect_locale({"LANG": "bn_BD.UTF-8"}) == "bn"
-    assert detect_locale({}) == "en"
+class LocaleTableTests(unittest.TestCase):
+    def test_locale_tables_have_matching_keys_and_placeholders(self):
+        english = read_json("locales/en.json")
+        bangla = read_json("locales/bn.json")
+        self.assertEqual(english["_meta"]["code"], "en")
+        self.assertEqual(bangla["_meta"]["code"], "bn")
+        self.assertEqual(set(english), set(bangla))
+        for key, value in english.items():
+            if key == "_meta":
+                continue
+            with self.subTest(key=key):
+                self.assertIsInstance(bangla[key], str)
+                self.assertTrue(bangla[key].strip())
+                self.assertEqual(
+                    set(PLACEHOLDER.findall(value)),
+                    set(PLACEHOLDER.findall(bangla[key])),
+                )
 
 
-# --- translation --------------------------------------------------------
-
-
-def test_english_and_bangla_core_messages():
-    english = get_translator("en")
-    bangla = get_translator("bn")
-    assert "ready" in english("app.ready")
-    assert bangla("app.ready") != english("app.ready")
-    assert bangla.locale == "bn"
-
-
-def test_placeholders_are_filled_by_name():
-    bangla = get_translator("bn")
-    assert "4" in bangla("catalog.found", count=4, kind="skills")
-    assert "{count}" not in bangla("catalog.found", count=4, kind="skills")
-
-
-def test_missing_placeholder_value_does_not_crash():
-    assert "{count}" in get_translator("en")("catalog.found")
-
-
-def test_unknown_locale_and_key_fall_back():
-    translator = get_translator("xx")
-    assert translator.locale == "en"
-    assert translator("no.such.key") == "no.such.key"
-    assert translator("no.such.key", default="Fallback") == "Fallback"
-    assert translate("app.goodbye", locale="en") == "Goodbye."
-
-
-def test_available_locales_include_english_and_bangla():
-    assert {"en", "bn"} <= set(available_locales(ROOT / "locales"))
-
-
-def test_partial_locale_file_falls_back_to_english(tmp_path):
-    (tmp_path / "en.json").write_text(
-        json.dumps({"only.english": "Only in English"}), encoding="utf-8"
-    )
-    (tmp_path / "bn.json").write_text(
-        json.dumps({"app.ready": "প্রস্তুত", "extra": {"deep": "গভীর"}}),
-        encoding="utf-8",
-    )
-    messages = load_locale("bn", directory=tmp_path)
-    assert messages["app.ready"] == "প্রস্তুত"
-    assert messages["only.english"] == "Only in English"
-    assert messages["extra.deep"] == "গভীর"
-
-
-def test_broken_locale_file_is_ignored(tmp_path):
-    (tmp_path / "bn.json").write_text("{not json", encoding="utf-8")
-    messages = load_locale("bn", directory=tmp_path)
-    assert messages["app.goodbye"]
-
-
-# --- locale tables ------------------------------------------------------
-
-
-def test_locale_tables_have_matching_keys_and_placeholders():
-    english = read_json("locales/en.json")
-    bangla = read_json("locales/bn.json")
-    assert english["_meta"]["code"] == "en"
-    assert bangla["_meta"]["code"] == "bn"
-    assert set(english) == set(bangla)
-    for key, value in english.items():
-        if key == "_meta":
-            continue
-        assert isinstance(bangla[key], str) and bangla[key].strip()
-        assert set(PLACEHOLDER.findall(value)) == set(
-            PLACEHOLDER.findall(bangla[key])
-        ), key
-
-
-# --- catalogs -----------------------------------------------------------
-
-
-def check_catalog(relative: str, kind: str):
+def check_catalog(case: unittest.TestCase, relative: str, kind: str):
     catalog = read_json(relative)
-    assert catalog["schema_version"] == 1
-    assert catalog["kind"] == kind
+    case.assertEqual(catalog["schema_version"], 1)
+    case.assertEqual(catalog["kind"], kind)
     entries = catalog["entries"]
-    assert entries
+    case.assertTrue(entries)
     ids = [entry["id"] for entry in entries]
-    assert len(ids) == len(set(ids)), "catalog ids must be unique"
+    case.assertEqual(len(ids), len(set(ids)), "catalog ids must be unique")
     for entry in entries:
-        assert ID_PATTERN.match(entry["id"]), entry["id"]
+        case.assertRegex(entry["id"], ID_PATTERN)
         for field in (
             "name",
             "description",
@@ -151,41 +147,52 @@ def check_catalog(relative: str, kind: str):
             "capabilities",
             "tags",
         ):
-            assert field in entry, (entry["id"], field)
-        assert entry["name"].strip() and entry["description"].strip()
-        assert re.match(r"^\d+\.\d+\.\d+$", entry["version"])
-        assert entry["platforms"] and set(entry["platforms"]) <= PLATFORMS
-        assert isinstance(entry["requires_env"], list)
+            case.assertIn(field, entry, (entry["id"], field))
+        case.assertTrue(entry["name"].strip())
+        case.assertTrue(entry["description"].strip())
+        case.assertRegex(entry["version"], r"^\d+\.\d+\.\d+$")
+        case.assertTrue(entry["platforms"])
+        case.assertTrue(set(entry["platforms"]) <= PLATFORMS)
+        case.assertIsInstance(entry["requires_env"], list)
     return entries
 
 
-def test_skill_catalog_entries_point_at_real_skills():
-    for entry in check_catalog("catalog/skills.json", "skills"):
-        assert entry["source"] == "builtin"
-        assert (ROOT / entry["path"]).is_file(), entry["path"]
+class CatalogTests(unittest.TestCase):
+    def test_skill_catalog_entries_point_at_real_skills(self):
+        for entry in check_catalog(self, "catalog/skills.json", "skills"):
+            self.assertEqual(entry["source"], "builtin")
+            self.assertTrue((ROOT / entry["path"]).is_file(), entry["path"])
+
+    def test_plugin_catalog_entries_point_at_real_modules(self):
+        for entry in check_catalog(self, "catalog/plugins.json", "plugins"):
+            self.assertEqual(entry["source"], "builtin")
+            parts = entry["entrypoint"].split(".")
+            module_file = ROOT.joinpath(*parts).with_suffix(".py")
+            package_file = ROOT.joinpath(*parts) / "__init__.py"
+            self.assertTrue(
+                module_file.is_file() or package_file.is_file(),
+                entry["entrypoint"],
+            )
 
 
-def test_plugin_catalog_entries_point_at_real_modules():
-    for entry in check_catalog("catalog/plugins.json", "plugins"):
-        assert entry["source"] == "builtin"
-        parts = entry["entrypoint"].split(".")
-        module_file = ROOT.joinpath(*parts).with_suffix(".py")
-        package_file = ROOT.joinpath(*parts) / "__init__.py"
-        assert module_file.is_file() or package_file.is_file(), entry["entrypoint"]
+class DocsAndWebsiteTests(unittest.TestCase):
+    def test_catalog_docs_cover_format_and_locales(self):
+        docs = (ROOT / "docs" / "CATALOG.md").read_text(encoding="utf-8")
+        for needle in (
+            "catalog/skills.json",
+            "catalog/plugins.json",
+            "locales/bn.json",
+            "B3_LOCALE",
+        ):
+            self.assertIn(needle, docs)
+
+    def test_website_links_repo_docs_and_install(self):
+        page = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("<title>B3", page)
+        self.assertIn("https://github.com/DoDevo/B3", page)
+        self.assertIn("docs/INSTALL.md", page)
+        self.assertIn("docs/CATALOG.md", page)
 
 
-# --- docs and website ---------------------------------------------------
-
-
-def test_catalog_docs_cover_format_and_locales():
-    docs = (ROOT / "docs" / "CATALOG.md").read_text(encoding="utf-8")
-    for needle in ("catalog/skills.json", "catalog/plugins.json", "locales/bn.json", "B3_LOCALE"):
-        assert needle in docs
-
-
-def test_website_links_repo_docs_and_install():
-    page = (ROOT / "website" / "index.html").read_text(encoding="utf-8")
-    assert "<title>B3" in page
-    assert "https://github.com/DoDevo/B3" in page
-    assert "docs/INSTALL.md" in page
-    assert "docs/CATALOG.md" in page
+if __name__ == "__main__":
+    unittest.main()
