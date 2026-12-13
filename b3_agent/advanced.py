@@ -133,31 +133,31 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
         translator = getattr(agent, "translator", None)
         ready = translator("app.ready") if translator else "ready"
         return "Language: " + str(getattr(agent.config, "language", "en")) + " - " + ready
-                if command == "/audit":
-                try:
-                    from . import security
-                    func = getattr(security, "recent_audit", None) or getattr(security, "audit_log", None) or getattr(security, "format_audit", None)
-                    return str(func(arg)) if func else "Audit log unavailable."
-                except Exception as exc:
-                    return "Audit unavailable: " + str(exc)
-            if command == "/backup":
-                try:
-                    from . import backup as backup_module
-                    func = getattr(backup_module, "create_backup", None) or getattr(backup_module, "backup", None)
-                    return "Warning: backup may contain secrets. " + str(func(arg) if arg else func()) if func else "Backup unavailable."
-                except Exception as exc:
-                    return "Backup failed: " + str(exc)
-            if command == "/skill" and arg.split()[0:1] and arg.split()[0] in ("install", "list", "available", "search", "update", "remove", "enable", "disable", "inspect", "stats", "draft"):
-                action, _, rest = arg.partition(" ")
-                try:
-                    from . import skillhub
-                    func = getattr(skillhub, action, None) or getattr(skillhub, action + "_skill", None) or getattr(skillhub, "skill_" + action, None)
-                    if func is None:
-                        hub = getattr(skillhub, "SkillHub", None)
-                        func = getattr(hub(), action, None) if hub else None
-                    return str(func(rest.strip())) if func else "Skill hub action unavailable: " + action
-                except Exception as exc:
-                    return "Skill hub failed: " + str(exc)
+    if command == "/audit":
+        try:
+            from . import security
+            func = getattr(security, "recent_audit", None) or getattr(security, "audit_log", None) or getattr(security, "format_audit", None)
+            return str(func(arg)) if func else "Audit log unavailable."
+        except Exception as exc:
+            return "Audit unavailable: " + str(exc)
+    if command == "/backup":
+        try:
+            from . import backup as backup_module
+            func = getattr(backup_module, "create_backup", None) or getattr(backup_module, "backup", None)
+            return "Warning: backup may contain secrets. " + str(func(arg) if arg else func()) if func else "Backup unavailable."
+        except Exception as exc:
+            return "Backup failed: " + str(exc)
+    if command == "/skill" and arg.split()[0:1] and arg.split()[0] in ("install", "list", "available", "search", "update", "remove", "enable", "disable", "inspect", "stats", "draft"):
+        action, _, rest = arg.partition(" ")
+        try:
+            from . import skillhub
+            func = getattr(skillhub, action, None) or getattr(skillhub, action + "_skill", None) or getattr(skillhub, "skill_" + action, None)
+            if func is None:
+                hub = getattr(skillhub, "SkillHub", None)
+                func = getattr(hub(), action, None) if hub else None
+            return str(func(rest.strip())) if func else "Skill hub action unavailable: " + action
+        except Exception as exc:
+            return "Skill hub failed: " + str(exc)
             if command == "/new":
                 agent.session.clear(); agent.active_skill = None
                 return "Started a fresh session. Memory and skills are unchanged."
