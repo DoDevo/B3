@@ -1,0 +1,158 @@
+"""Tests for B3 checkpoints, approval policy and context compression.
+
+Stdlib only. Files live in a temporary directory and the summariser is a
+mock callable, so no network or API key is needed.
+"""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from b3_agent.checkpoints import (
+    CheckpointStore,
+    needs_approval,
+    normalise_policy,
+)
+from b3_agent.compress import (
+    budget_status,
+    compress_messages,
+    estimate_tokens,
+    extractive_summary,
+    messages_tokens,
+    should_compress,
+)
+
+
+def make_history():
+    return [
+        {"role": "system", "content": "You are B3."},
+        {"role": "user", "content": "Alpha fact about the project."},
+        {"role": "assistant", "content": "Beta decision was recorded."},
+        {"role": "user", "content": "Gamma file was edited."},
+        {"role": "assistant", "content": "Delta test passed."},
+        {"role": "user", "content": "Latest question?"},
+        {"role": "assistant", "content": "Latest answer."},
+    ]
+
+
+class CompressTests(unittest.TestCase):
+    def test_token_estimates(self):
+        self.assertEqual(estimate_tokens(""), 0)
+        self.assertGreater(estimate_tokens("hello world, this is B3"), 0)
+        self.assertGreater(messages_tokens(make_history()), 0)
+
+    def test_budget_levels(self):
+        self.assertEqual(budget_status(10, 100)["level"], "ok")
+        self.assertEqual(budget_status(85, 100)["level"], "warn")
+        self.assertEqual(budget_status(100, 100)["level"], "over")
+        self.assertIn("/compress", budget_status(85, 100)["message"])
+
+    def test_should_compress_threshold(self):
+        history = make_history()
+        self.assertFalse(should_compress(history, budget_tokens=100000))
+        self.assertTrue(should_compress(history, budget_tokens=10))
+
+    def test_mock_summariser_is_used(self):
+        seen = []
+
+        def fake_summariser(prompt):
+            seen.append(prompt)
+            return "MOCK SUMMARY"
+
+        result = compress_messages(
+            make_history(), summariser=fake_summariser, keep_recent=2
+        )
+        self.assertTrue(seen)
+        self.assertIn("Alpha", seen[0])
+        self.assertEqual(result[0]["role"], "system")
+        self.assertIn("MOCK SUMMARY", result[1]["content"])
+        self.assertEqual(result[-1]["content"], "Latest answer.")
+        self.assertLess(len(result), len(make_history()))
+
+    def test_extractive_fallback_without_summariser(self):
+        result = compress_messages(make_history(), keep_recent=2)
+        joined = " ".join(m["content"] for m in result)
+        self.assertIn("Alpha", joined)
+        self.assertEqual(result[-1]["content"], "Latest answer.")
+
+    def test_failing_summariser_falls_back(self):
+        def broken(prompt):
+            raise RuntimeError("no api")
+
+        result = compress_messages(
+            make_history(), summariser=broken, keep_recent=2
+        )
+        joined = " ".join(m["content"] for m in result)
+        self.assertIn("Alpha", joined)
+
+    def test_short_history_unchanged(self):
+        history = [{"role": "user", "content": "hi"}]
+        self.assertEqual(compress_messages(history, keep_recent=8), history)
+
+    def test_extractive_summary_direct(self):
+        text = extractive_summary(make_history()[1:4])
+        self.assertIn("Alpha", text)
+
+
+class CheckpointTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        base = Path(self.tmp.name)
+        self.work = base / "work"
+        self.work.mkdir()
+        self.store = CheckpointStore(base / "store")
+
+    def test_snapshot_then_undo_restores_content(self):
+        target = self.work / "note.txt"
+        target.write_text("one", encoding="utf-8")
+        entry = self.store.snapshot(target, reason="before edit")
+        self.assertIsNotNone(entry)
+        target.write_text("two", encoding="utf-8")
+        undone = self.store.undo()
+        self.assertIsNotNone(undone)
+        self.assertEqual(target.read_text(encoding="utf-8"), "one")
+        self.assertIsNone(self.store.undo())
+
+    def test_undo_removes_file_created_after_snapshot(self):
+        target = self.work / "new.txt"
+        self.store.snapshot(target, reason="before create")
+        target.write_text("created", encoding="utf-8")
+        self.store.undo()
+        self.assertFalse(target.exists())
+
+    def test_list_and_describe(self):
+        self.assertIn("No checkpoints", self.store.describe())
+        target = self.work / "listed.txt"
+        target.write_text("x", encoding="utf-8")
+        self.store.snapshot(target, reason="check listing")
+        self.assertEqual(len(self.store.entries), 1)
+        self.assertIn("listed.txt", self.store.describe())
+
+    def test_keep_limit_prunes_old_entries(self):
+        store = CheckpointStore(Path(self.tmp.name) / "small", keep=2)
+        for index in range(3):
+            path = self.work / ("f%d.txt" % index)
+            path.write_text(str(index), encoding="utf-8")
+            store.snapshot(path, reason="prune check")
+        self.assertLessEqual(len(store.entries), 2)
+
+
+class ApprovalTests(unittest.TestCase):
+    def test_normalise_policy(self):
+        self.assertEqual(normalise_policy("ASK"), "ask")
+        self.assertEqual(normalise_policy("trusted"), "trusted")
+        self.assertEqual(normalise_policy("nonsense"), "ask-write-run")
+        self.assertEqual(normalise_policy(None), "ask-write-run")
+
+    def test_needs_approval_levels(self):
+        self.assertTrue(needs_approval("read_file", "ask"))
+        self.assertFalse(needs_approval("read_file", "ask-write-run"))
+        self.assertTrue(needs_approval("write_file", "ask-write-run"))
+        self.assertTrue(needs_approval("run_command", "ask-write-run"))
+        self.assertFalse(needs_approval("write_file", "trusted"))
+        self.assertFalse(needs_approval("run_command", "trusted"))
+
+
+if __name__ == "__main__":
+    unittest.main()
