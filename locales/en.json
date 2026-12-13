@@ -1,0 +1,32 @@
+{
+  "_meta": {
+    "code": "en",
+    "name": "English",
+    "native_name": "English",
+    "direction": "ltr"
+  },
+  "app.ready": "B3 is ready. Type a request, or /help for commands.",
+  "app.goodbye": "Goodbye.",
+  "app.thinking": "Thinking...",
+  "prompt.ask": "What would you like B3 to do?",
+  "help.title": "Available commands",
+  "help.commands": "Use /help, /new, /resume, /model, /skills, /plugins and /quit.",
+  "error.generic": "Something went wrong: {error}",
+  "error.no_api_key": "No API key found. Set one in your environment or config, then try again.",
+  "error.unknown_command": "Unknown command: {command}. Type /help to see what B3 understands.",
+  "session.new": "Started a new session.",
+  "session.resumed": "Resumed session {session_id}.",
+  "session.saved": "Session saved.",
+  "approval.ask": "B3 wants to run: {action}. Allow it? [y/N]",
+  "approval.approved": "Approved.",
+  "approval.denied": "Denied. B3 will not run that.",
+  "tool.running": "Running {tool}...",
+  "tool.done": "{tool} finished.",
+  "tool.failed": "{tool} failed: {error}",
+  "config.saved": "Settings saved to {path}.",
+  "language.current": "Interface language: {language}.",
+  "language.changed": "Interface language set to {language}.",
+  "catalog.empty": "No {kind} found in the catalog.",
+  "catalog.found": "Found {count} {kind} in the catalog.",
+  "update.available": "A newer B3 ({version}) is available."
+}
