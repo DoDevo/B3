@@ -509,7 +509,12 @@ def _subcommand(argv):
             return 2
         print(func(*rest))
         return 0
-    return None
+    if name in {"auth", "models", "providers", "config", "catalog", "plugins", "mcp", "profile", "completion", "import-hermes", "acp", "lsp", "dashboard"}:
+        config = Config.from_env()
+        agent = Agent(config=config, approve_run=_approve, approve_action=_approve)
+        print(agent.handle("/" + name + (" " + " ".join(rest) if rest else "")))
+        return 0
+        return None
 
 
 def main(argv=None):
