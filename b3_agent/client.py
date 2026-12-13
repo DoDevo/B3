@@ -9,6 +9,7 @@ import urllib.request
 from dataclasses import dataclass, field
 
 from .config import SETUP_TEXT, Config
+from .monitoring import UsageStore
 
 RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 
@@ -124,7 +125,7 @@ class APIClient:
             message = data["choices"][0]["message"]
         except (KeyError, IndexError, TypeError):
             raise APIError("Unexpected API response: " + str(data)[:300])
-        content = (message.get("content") or "").strip()
+        content = (message.get("content") or "").strip(); UsageStore().record(data.get("model") or self.config.model, data.get("usage") or {})
         return ChatResult(
             content=content,
             usage=data.get("usage") or {},
