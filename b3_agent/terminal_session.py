@@ -297,7 +297,7 @@ class SessionManager:
         self._sessions: Dict[str, ShellSession] = {}
 
     def get(self, name: str = "default", cwd: Optional[str] = None) -> ShellSession:
-        if name not in self._sessions or not self._sessions[name].alive:
+        if name not in self._sessions or (self._sessions[name]._proc is not None and not self._sessions[name].alive):
             self._sessions[name] = ShellSession(cwd=cwd, approval=self.approval,
                                                 timeout=self.timeout)
         return self._sessions[name]
