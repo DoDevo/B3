@@ -126,7 +126,10 @@ def make_api_summariser(client: Any, config: Any) -> Callable[[List[Message]], s
                    "assistant. Keep goals, decisions, file names, errors and open tasks. "
                    "Be brief and factual."},
                   {"role": "user", "content": transcript[:24000]}]
-        result = client.chat(prompt, tools=None)
+        try:
+            result = client.chat(prompt, tools=None)
+        except TypeError:
+            result = client.chat(prompt, config)
         if isinstance(result, dict):
             return str(result.get("content") or "")
         return str(result or "")
