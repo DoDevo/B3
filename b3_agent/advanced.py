@@ -28,7 +28,7 @@ ADVANCED_COMMANDS: Dict[str, str] = {
     "/provider": "show or switch provider profile", "/providers": "list providers and connection status",
     "/connect": "connect a provider (/connect <provider> [api-key])", "/disconnect": "disconnect a provider",
     "/fallback": "show or set fallback model", "/session": "search or export sessions",
-    "/schedule": "scheduled tasks (add/list/remove/run-due)", "/profile": "config profiles",
+    "/schedule": "scheduled tasks (add/list/remove/run-due)", "/profile": "config profiles (create/switch/export/import/rename/delete/inspect)",
     "/persona": "show or switch persona", "/catalog": "browse catalog", "/backend": "terminal backend", "/lang": "language", "/mcp": "MCP servers and tools",
     "/delegate": "delegate a task to a subagent", "/plugins": "user plugins (disabled by default)",
     "/gateway": "messaging gateway status", "/soul": "show SOUL context",
@@ -304,7 +304,7 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                     if store.switch(rest, config) is None:
                         return f"Profile not found: {rest}"
                     _save_config(agent); return f"Switched to profile {rest}: model={config.model} base_url={config.base_url}"
-                return store.describe()
+                from .profile_dist import export_profile, import_profile, inspect_distribution; return (str(export_profile(store, rest.split()[0], rest.split()[1])) if action == "export" and len(rest.split()) > 1 else str(import_profile(store, rest.split()[0], rest.split()[1] if len(rest.split()) > 1 else None)) if action == "import" and rest else str(inspect_distribution(rest)) if action == "inspect" and rest else str(store.rename(rest.split()[0], rest.split()[1])) if action == "rename" and len(rest.split()) > 1 else str(store.delete(rest)) if action == "delete" and rest else store.describe())
             if command == "/persona":
                 store = ProfileStore()
                 if not arg:
@@ -327,7 +327,7 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                     if not tools:
                         return manager.describe()
                     return "MCP tools:\n" + "\n".join(f"- {t['function']['name']}: {t['function'].get('description', '')}" for t in tools)
-                return manager.describe() + "\nList tools with /mcp tools."
+                return manager.describe()
             if command == "/delegate":
                 return "Usage: /delegate <task>" if not arg else delegate(agent, arg)["result"]
             if command == "/plugins":
@@ -341,7 +341,7 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                     config.plugins_enabled = ",".join(enabled); _save_config(agent)
                     agent.plugin_manager = PluginManager(enabled=enabled)
                     return PLUGIN_WARNING + f"\nEnabled plugins: {config.plugins_enabled or '(none)'}"
-                return manager.describe()
-            if command == "/gateway":
+                from .plugin_sources import CapabilityGrants, PluginState, discover_all; return manager.describe() + chr(10) + "Discovered:" + chr(10) + chr(10).join(str(getattr(item, "name", item)) + ": " + "; ".join(CapabilityGrants().consent_summary(item)) for item in discover_all()) + chr(10) + "Plugin state: " + str(getattr(PluginState(), "state", {}))
+                if command == "/gateway":
                 return gateway_status() if gateway_status else "Gateway unavailable." + " Start it with: B3 gateway"
             return None
