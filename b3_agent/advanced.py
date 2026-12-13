@@ -20,7 +20,7 @@ from .mcp import McpManager
 from .platform_detect import data_dir
 from .plugins import WARNING as PLUGIN_WARNING, PluginManager, parse_enabled
 from .profiles import ProfileStore
-from .providers import PROFILES, apply_profile, doctor_report, list_models
+from .auth import CredentialStore; from .providers import PROFILES, apply_profile, describe_providers, doctor_report, get_profile, list_models
 from .scheduler import Scheduler
 from .search import SearchIndex, export_session, format_results
 from .skill_admin import SkillUsage, format_validation, validate_skill
@@ -44,7 +44,7 @@ ADVANCED_COMMANDS: Dict[str, str] = {
     "/mcp": "MCP servers and tools",
     "/delegate": "delegate a task to a subagent",
     "/plugins": "user plugins (disabled by default)",
-    "/gateway": "messaging gateway status",
+    "/gateway": "messaging gateway status", "/providers": "list providers and connection status", "/connect": "connect a provider (/connect <provider> [api-key])", "/disconnect": "disconnect a provider",
     "/toolsets": "enable or disable toolsets",
     "/approval": "approval policy (ask/ask-write-run/trusted)",
 }
@@ -52,7 +52,7 @@ ADVANCED_COMMANDS: Dict[str, str] = {
 
 def _save_config(agent: Any) -> None:
     try:
-        agent.config.save()
+        agent.config.save_env()
     except Exception:
         pass
 
@@ -293,6 +293,8 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
             agent.plugin_manager = PluginManager(enabled=enabled)
             return PLUGIN_WARNING + f"\nEnabled plugins: {config.plugins_enabled or '(none)'}"
         return manager.describe()
-    if command == "/gateway":
+    if command == "/providers":         return describe_providers(config)     if command == "/connect":         parts = arg.split(None, 1)         profile = get_profile(parts[0]) if parts else None         if profile is None:             return "Usage: /connect <provider> [api-key]. See /providers."         key = parts[1].strip() if len(parts) > 1 else ""         if profile.auth_type == "local":             result = apply_profile(config, profile.name); _save_config(agent)             return result + "
+Local provider selected. Test with /ping or list models with /models."         if not key:             lines = [f"Connect {profile.label} ({profile.auth_type})", profile.notes]             if profile.auth_url:                 lines.append(f"Open: {profile.auth_url}")             lines.append("Run /setup and choose this provider for the guided browser/key flow, or /connect " + profile.name + " <api-key>.")             return "
+".join(line for line in lines if line)         apply_profile(config, profile.name)         config.api_key = key         CredentialStore().set(profile.name, {"type": "api_key", "api_key": key})         _save_config(agent)         return f"Connected {profile.label}. Credential saved privately. Test with /ping, list models with /models."     if command == "/disconnect":         profile = get_profile(arg)         if profile is None:             return "Usage: /disconnect <provider>"         removed = CredentialStore().delete(profile.name)         if getattr(config, "provider", "") == profile.name:             config.api_key = ""; _save_config(agent)         return f"Disconnected {profile.label}." if removed else f"{profile.label} was not connected."     if command == "/gateway":
         return GatewayConfig.from_env().status() + " Start it with: B3 gateway"
     return None
