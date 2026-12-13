@@ -608,12 +608,10 @@ class Agent:
         return "Skill active: " + skill.name + " - " + skill.description
 
     def _skill_curator_command(self, action, rest):
-            import inspect
-
-            from . import skill_curator
-
+        import inspect
+        from . import skill_curator
         names = {a: [a + "_skill", a] for a in ("pin", "restore", "tap", "scan", "trust", "quarantine", "release", "lock", "verify", "audit", "snapshot", "rollback")}
-        names.update({"bundle": ["create_bundle", "bundle_skills"], "curate": ["curate", "run_curator"], "archived": ["list_archived"], "market": ["market"], "duplicates": ["find_duplicates"], "consolidate": ["consolidate"]})
+        names.update({"bundle": ["create_bundle", "bundle_skills"], "curate": ["curate", "run_curator"], "archived": ["list_archived"], "market": ["market_report"], "duplicates": ["find_duplicates"], "consolidate": ["consolidate_duplicates"]})
             for name in names.get(action, []):
                 func = getattr(skill_curator, name, None)
                 if not callable(func):
