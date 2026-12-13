@@ -1,0 +1,32 @@
+{
+  "_meta": {
+    "code": "bn",
+    "name": "Bangla",
+    "native_name": "বাংলা",
+    "direction": "ltr"
+  },
+  "app.ready": "B3 প্রস্তুত। একটি অনুরোধ লিখুন, অথবা কমান্ডের জন্য /help লিখুন।",
+  "app.goodbye": "বিদায়।",
+  "app.thinking": "ভাবছি...",
+  "prompt.ask": "আপনি B3 দিয়ে কী করাতে চান?",
+  "help.title": "উপলব্ধ কমান্ডসমূহ",
+  "help.commands": "/help, /new, /resume, /model, /skills, /plugins এবং /quit ব্যবহার করুন।",
+  "error.generic": "কিছু একটা ভুল হয়েছে: {error}",
+  "error.no_api_key": "কোনো API কী পাওয়া যায়নি। আপনার এনভায়রনমেন্ট বা কনফিগে একটি সেট করে আবার চেষ্টা করুন।",
+  "error.unknown_command": "অজানা কমান্ড: {command}। B3 কী বোঝে তা দেখতে /help লিখুন।",
+  "session.new": "নতুন সেশন শুরু হয়েছে।",
+  "session.resumed": "সেশন {session_id} আবার শুরু হয়েছে।",
+  "session.saved": "সেশন সংরক্ষিত হয়েছে।",
+  "approval.ask": "B3 চালাতে চায়: {action}। অনুমতি দেবেন? [y/N]",
+  "approval.approved": "অনুমোদিত।",
+  "approval.denied": "প্রত্যাখ্যাত। B3 এটি চালাবে না।",
+  "tool.running": "{tool} চলছে...",
+  "tool.done": "{tool} শেষ হয়েছে।",
+  "tool.failed": "{tool} ব্যর্থ হয়েছে: {error}",
+  "config.saved": "সেটিংস {path}-এ সংরক্ষিত হয়েছে।",
+  "language.current": "ইন্টারফেসের ভাষা: {language}।",
+  "language.changed": "ইন্টারফেসের ভাষা {language}-এ সেট করা হয়েছে।",
+  "catalog.empty": "ক্যাটালগে কোনো {kind} পাওয়া যায়নি।",
+  "catalog.found": "ক্যাটালগে {count}টি {kind} পাওয়া গেছে।",
+  "update.available": "B3-এর নতুন সংস্করণ ({version}) উপলব্ধ।"
+}
