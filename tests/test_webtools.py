@@ -309,7 +309,7 @@ class ToolsetTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-pass
+    pass
 class ExtraToolTests(unittest.TestCase):
     def test_extract_links_resolves_and_dedupes(self):
         links = webtools.extract_links(
