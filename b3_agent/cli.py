@@ -58,6 +58,14 @@ def _deep_status(config):
     return chr(10).join(line for line in lines if line)
 
 
+def _approve(prompt):
+    try:
+        answer = input(str(prompt) + chr(10) + "Approve? [y/N] ")
+    except EOFError:
+        return False
+    return answer.strip().lower() in {"y", "yes"}
+
+
 def build_parser():
     parser = argparse.ArgumentParser(
         prog="b3",
@@ -79,6 +87,8 @@ def build_parser():
                         help="custom OpenAI-compatible API base URL")
     parser.add_argument("--lang", metavar="CODE",
         help="interface language code")
+    parser.add_argument("--backend", metavar="NAME", help="terminal backend")
+    parser.add_argument("--theme", metavar="NAME", help="terminal theme")
     parser.add_argument("--profile", metavar="NAME",
         help="config profile name")
     parser.add_argument("--model", metavar="MODEL", help="model name")
@@ -508,6 +518,10 @@ def main(argv=None):
         result = run_upgrade(restart=True, self_check_fn=self_check)
         return 0 if result.get("status") in {
             "updated", "up_to_date", "pip"} else 1
+    if argv and argv[0] in {"setup", "doctor", "auth", "models", "providers", "config", "backup", "restore", "backup-inspect", "completion", "import-hermes", "acp", "lsp", "dashboard", "cron", "catalog", "plugins", "mcp", "profile"}:
+        result = _subcommand(list(argv))
+        if result is not None:
+            return result
     args = build_parser().parse_args(argv)
     if args.upgrade:
         result = run_upgrade(restart=True, self_check_fn=self_check)
@@ -527,6 +541,14 @@ def main(argv=None):
         config.temperature = args.temperature
     if args.system:
         config.system_prompt = args.system
+    if getattr(args, "lang", None):
+        config.language = args.lang
+    if getattr(args, "profile", None):
+        config.profile = args.profile
+    if getattr(args, "backend", None):
+        config.backend = args.backend
+    if getattr(args, "theme", None):
+        config.theme = args.theme
     if args.stream is not None:
         config.stream = args.stream
     if args.ask:
