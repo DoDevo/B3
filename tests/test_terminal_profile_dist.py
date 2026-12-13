@@ -241,3 +241,62 @@ class ProfileDistTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class AuditAdditionTests(unittest.TestCase):
+    def test_env_scrub_mount_guard_truncate_conformance(self):
+        from b3_agent.backends import (BackendError, LocalBackend,
+                                       backend_conformance, guard_mounts,
+                                       scrub_env, truncate_output)
+        env = scrub_env({"PATH": "/bin", "MY_API_KEY": "x", "KEEP_TOKEN": "y"},
+                        allow=("KEEP_TOKEN",))
+        self.assertEqual(env, {"PATH": "/bin", "KEEP_TOKEN": "y"})
+        with self.assertRaises(BackendError):
+            guard_mounts([("/", "/host")])
+        with self.assertRaises(BackendError):
+            guard_mounts([("relative", "/x")])
+        self.assertEqual(len(guard_mounts([("/tmp/work", "/workspace")])), 1)
+        capped = truncate_output("a" * 1000, limit=100)
+        self.assertIn("omitted", capped)
+        self.assertLess(len(capped), 200)
+        with mock.patch("b3_agent.backends.subprocess.run",
+                        return_value=completed("b3-conformance\n")):
+            self.assertTrue(backend_conformance(LocalBackend())["ok"])
+
+    def test_background_registry_and_prune(self):
+        from b3_agent.terminal_session import (BackgroundRegistry,
+                                               prune_orphan_containers)
+        registry = BackgroundRegistry()
+        cmd = "ping -n 30 127.0.0.1" if os.name == "nt" else "sleep 30"
+        registry.start("job", cmd)
+        self.assertEqual(registry.running(), ["job"])
+        self.assertTrue(registry.stop("job"))
+        calls = []
+
+        def fake(argv, **kwargs):
+            calls.append(argv)
+            return completed("b3-old\nb3-keep\n") if argv[1] == "ps" else completed()
+
+        with mock.patch("b3_agent.terminal_session.subprocess.run", side_effect=fake):
+            removed = prune_orphan_containers(keep=("b3-keep",))
+        self.assertEqual(removed, ["b3-old"])
+
+    def test_rename_and_update_preserving_memory(self):
+        from b3_agent.profile_dist import update_profile
+        from b3_agent.profiles import rename_profile
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            store = ProfileStore(root / "data")
+            profile = store.create_profile("work", {"model": "m1"}, "Be terse.")
+            (profile.memory_dir / "note.txt").write_text("mine", encoding="utf-8")
+            store.switch("work")
+            self.assertEqual(rename_profile(store, "work", "job"), "job")
+            self.assertEqual(store.active(), "job")
+            self.assertTrue((store.get_profile("job").memory_dir / "note.txt").exists())
+            bundle = root / "job.zip"
+            export_profile(store, "job", bundle)
+            store.update("job", {"model": "changed"})
+            update_profile(store, bundle)
+            restored = store.get_profile("job")
+            self.assertEqual(restored.config["model"], "m1")
+            self.assertEqual((restored.memory_dir / "note.txt").read_text(), "mine")
