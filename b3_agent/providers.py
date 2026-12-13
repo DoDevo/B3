@@ -154,7 +154,7 @@ def apply_profile(config: Any, name: Any, api_key: str = "", model: str = "") ->
         config.model = profile.default_model
     if not profile.needs_key and not getattr(config, "api_key", ""):
         config.api_key = profile.name
-	if api_key:
+    if api_key:
         config.api_key = api_key
     if model:
         config.model = model
