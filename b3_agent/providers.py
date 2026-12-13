@@ -23,7 +23,7 @@ from urllib.parse import urlparse
 from .auth import CredentialStore, connected_status
 from .platform_detect import data_dir
 try:
-    from .platform_detect import detect
+    from .platform_detect import detect_platform as detect
 except ImportError:
     def detect():
         return sys.platform
@@ -118,7 +118,16 @@ _CATALOGUE = [
      "Vertex uses Google Cloud auth; use google-gemini with an API key in B3."),
     ("xiaomi", "Xiaomi", "https://api.xiaomimimo.com/v1", "", "api_key", "", "", ""),
 ]
-PROFILES: Dict[str, ProviderProfile] = {row[0]: _p(*row) for row in _CATALOGUE}
+class _ProfileCatalog(dict):
+    # Mapping by provider id; iterating yields the profiles.
+
+    def __iter__(self):
+        return iter(self.values())
+
+
+PROFILES: Dict[str, ProviderProfile] = _ProfileCatalog(
+    (row[0], _p(*row)) for row in _CATALOGUE
+)
 
 
 def get_profile(name: str) -> Optional[ProviderProfile]:
@@ -135,8 +144,8 @@ def profile_for_url(base_url: str) -> ProviderProfile:
     return PROFILES["custom"]
 
 
-def apply_profile(config: Any, name: str) -> str:
-    profile = get_profile(name)
+def apply_profile(config: Any, name: Any, api_key: str = "", model: str = "") -> str:
+    profile = name if isinstance(name, ProviderProfile) else get_profile(name)
     if profile is None:
         return "Unknown provider. See /providers for the full list."
     if profile.base_url:
@@ -145,6 +154,10 @@ def apply_profile(config: Any, name: str) -> str:
         config.model = profile.default_model
     if not profile.needs_key and not getattr(config, "api_key", ""):
         config.api_key = profile.name
+	if api_key:
+        config.api_key = api_key
+    if model:
+        config.model = model
     config.provider = profile.name
     lines = [f"Provider: {profile.label} ({profile.name})", f"Auth: {profile.auth_type}",
              f"Base URL: {config.base_url}", f"Model: {config.model}"]
@@ -205,7 +218,7 @@ def doctor_report(config: Any, ping: Optional[Callable[[], str]] = None,
     profile = get_profile(getattr(config, "provider", "")) or profile_for_url(getattr(config, "base_url", ""))
     lines = ["B3 doctor", "---------",
              f"Python: {sys.version.split()[0]} ({sys.executable})",
-             f"Platform: {info.summary()}",
+             f"Platform: {info.summary() if callable(getattr(info, 'summary', None)) else info}",
              f"Provider: {profile.label} ({profile.name}, auth {profile.auth_type})",
              f"Connected: {connected_status(profile.name, config)}",
              f"Base URL: {getattr(config, 'base_url', '')}",
@@ -237,8 +250,11 @@ def doctor_report(config: Any, ping: Optional[Callable[[], str]] = None,
 
 def chat_with_fallback(client: Any, config: Any, messages: List[Dict[str, Any]],
                        tools: Any = None) -> Any:
+    if hasattr(client, "model") and callable(config):
+        client, config = config, client
+    _call = client.chat if hasattr(client, "chat") else client
     try:
-        return client.chat(messages, tools=tools)
+        return _call(messages, tools=tools)
     except Exception:
         fallback = (getattr(config, "fallback_model", "") or "").strip()
         if not fallback or fallback == getattr(config, "model", ""):
@@ -246,6 +262,6 @@ def chat_with_fallback(client: Any, config: Any, messages: List[Dict[str, Any]],
         original = config.model
         try:
             config.model = fallback
-            return client.chat(messages, tools=tools)
+            return _call(messages, tools=tools)
         finally:
             config.model = original
