@@ -1,0 +1,35 @@
+# B3 on Windows (Docker Desktop, Linux containers mode).
+#
+# This is an override, not a standalone file. Always pass both files,
+# base first:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.windows.yml build
+#   docker compose -f docker-compose.yml -f docker-compose.windows.yml run --rm b3 --check
+#   docker compose -f docker-compose.yml -f docker-compose.windows.yml run --rm b3
+#
+# Why an override at all? The image, hardening, and named home volume
+# are identical on Windows. The one thing Windows users usually want
+# differently is the workspace: a folder they can see in Explorer
+# instead of a named volume. This file swaps only that mount, to
+# %USERPROFILE%\b3-workspace by default. Point it elsewhere with the
+# B3_WORKSPACE variable (forward slashes work best), for example:
+#
+#   $env:B3_WORKSPACE = "C:/Users/you/projects/demo"
+#
+# Notes:
+# - Docker Desktop must be in Linux containers mode; B3 ships no
+#   Windows-container image (the native Windows install is install.ps1).
+# - Memory/sessions stay in the b3-home named volume, so they are not
+#   shared with a native Windows B3 install.
+# - Files the agent creates in the bind-mounted workspace appear on
+#   the host owned by your Windows user through Docker Desktop's
+#   file sharing.
+
+services:
+  b3:
+    volumes:
+      - type: bind
+        source: "${B3_WORKSPACE:-${USERPROFILE:-C:/Users/Public}/b3-workspace}"
+        target: /workspace
+        bind:
+          create_host_path: true
