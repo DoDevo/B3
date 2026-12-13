@@ -265,3 +265,91 @@ class BackupAndWellKnownTests(unittest.TestCase):
         self.assertEqual(
             result["skills"][0]["source"],
             "https://example.com/.well-known/skills/web-skill/SKILL.md")
+
+
+class MarketplaceConsolidationTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.data = Path(self.tmp.name) / "data"
+
+    def install(self, name, body):
+        return skillhub.install_skill(
+            "https://example.com/%s/SKILL.md" % name,
+            data_dir=self.data, approved=True,
+            fetch=Mock(return_value=skill_text(name, body)))
+
+    def test_marketplace_adapters_and_install(self):
+        lobehub = {
+            "https://market.example/index.json": json.dumps({"agents": [
+                {"identifier": "note-helper",
+                 "meta": {"title": "Note Helper",
+                          "description": "Helps with notes."}}]}),
+            "https://market.example/note-helper.json": json.dumps({
+                "meta": {"description": "Helps with notes."},
+                "config": {"systemRole": "Organize the notes."}}),
+        }
+        fetch = Mock(side_effect=lambda url: lobehub[url])
+        found = curator.marketplace_search(
+            "lobehub", "notes", fetch=fetch,
+            base_url="https://market.example")
+        self.assertEqual(found[0]["identifier"], "note-helper")
+        result = curator.install_marketplace(
+            "lobehub", "note-helper", data_dir=self.data, approved=True,
+            fetch=fetch, base_url="https://market.example")
+        self.assertEqual(result["name"], "note-helper")
+        browse = {
+            "https://browse.example/api/skills": json.dumps({"skills": [
+                {"slug": "web-reader", "description": "Reads pages."}]}),
+            "https://browse.example/api/skills/web-reader": json.dumps(
+                {"skill": {"skillMdUrl":
+                           "https://browse.example/web/SKILL.md"}}),
+            "https://browse.example/web/SKILL.md":
+                skill_text("web-reader", "Read the page."),
+        }
+        fetch2 = Mock(side_effect=lambda url: browse[url])
+        self.assertEqual(curator.marketplace_search(
+            "browse", fetch=fetch2,
+            base_url="https://browse.example")[0]["name"], "web-reader")
+        curator.install_marketplace(
+            "browse", "web-reader", data_dir=self.data, approved=True,
+            fetch=fetch2, base_url="https://browse.example")
+        claw = {
+            "https://claw.example/api/v1/search?q=tidy": json.dumps(
+                {"results": [{"slug": "tidy", "summary": "Tidy up."}]}),
+            "https://claw.example/api/v1/skills/tidy": json.dumps(
+                {"skill": {"description": "Tidy things up.",
+                           "content": "Put things away."}}),
+        }
+        fetch3 = Mock(side_effect=lambda url: claw[url])
+        self.assertEqual(curator.marketplace_search(
+            "clawhub", "tidy", fetch=fetch3,
+            base_url="https://claw.example")[0]["name"], "tidy")
+        curator.install_marketplace(
+            "clawhub", "tidy", data_dir=self.data, approved=True,
+            fetch=fetch3, base_url="https://claw.example")
+        names = {s["name"] for s in skillhub.list_installed(self.data)}
+        self.assertEqual(names, {"note-helper", "web-reader", "tidy"})
+
+    def test_duplicates_merge_and_rollback(self):
+        body = "Sort notes into folders by topic and date every week."
+        self.install("notes-a", body)
+        self.install("notes-b", body + " Review folders monthly.")
+        pairs = curator.find_duplicates(data_dir=self.data, threshold=0.4)
+        self.assertTrue(pairs)
+        plan = curator.consolidation_plan(data_dir=self.data,
+                                          threshold=0.4)
+        self.assertEqual({plan[0]["keep"], plan[0]["drop"]},
+                         {"notes-a", "notes-b"})
+        snap = curator.snapshot_skill("notes-a", data_dir=self.data)
+        self.assertTrue(curator.list_snapshots("notes-a",
+                                               data_dir=self.data))
+        merged = curator.merge_skills("notes-a", "notes-b",
+                                      data_dir=self.data, approved=True)
+        self.assertEqual(merged["archived"], "notes-b")
+        detail = skillhub.inspect_skill("notes-a", data_dir=self.data)
+        self.assertIn("Merged from notes-b", detail["body"])
+        curator.rollback_skill("notes-a", snapshot=snap["snapshot"],
+                               data_dir=self.data, approved=True)
+        detail = skillhub.inspect_skill("notes-a", data_dir=self.data)
+        self.assertNotIn("Merged from", detail["body"])
