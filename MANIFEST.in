@@ -1,0 +1,21 @@
+# Source distribution contents. The wheel is code-only until package
+# data is configured in pyproject.toml (see docs/PACKAGING.md), but the
+# sdist must carry everything needed to run B3 from a source tree:
+# the launcher, runtime data trees, installers, and packaging files.
+include README.md LICENSE CHANGELOG.md SECURITY.md
+include b3.py
+include pyproject.toml
+include .env.example
+include Dockerfile docker-compose.yml docker-compose.windows.yml
+include flake.nix justfile
+include install.sh install.ps1 install-termux.sh
+recursive-include b3_agent *.py
+recursive-include skills *
+recursive-include locales *
+recursive-include catalog *
+recursive-include docs *.md
+recursive-include tests *.py
+global-exclude *.py[cod]
+global-exclude __pycache__
+prune .github
+prune website
