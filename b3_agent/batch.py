@@ -187,3 +187,71 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# -- audit additions: output statistics + concurrent runner --
+def batch_stats(out_path) -> dict:
+    path = Path(out_path)
+    rows = []
+    if path.exists():
+        for line in path.read_text(encoding="utf-8").splitlines():
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                rows.append({"status": "error", "error": "ValueError: bad json"})
+    lat = sorted(float(r["latency_ms"]) for r in rows if r.get("latency_ms") is not None)
+    errors = {}
+    for row in rows:
+        if row.get("status") != "ok":
+            kind = str(row.get("error", "unknown")).split(":", 1)[0]
+            errors[kind] = errors.get(kind, 0) + 1
+    return {"rows": len(rows), "ok": sum(1 for r in rows if r.get("status") == "ok"),
+            "failed": sum(1 for r in rows if r.get("status") != "ok"),
+            "prompt_tokens": sum(int((r.get("usage") or {}).get("prompt_tokens") or 0) for r in rows),
+            "completion_tokens": sum(int((r.get("usage") or {}).get("completion_tokens") or 0) for r in rows),
+            "mean_latency_ms": round(sum(lat) / len(lat), 3) if lat else 0.0,
+            "p95_latency_ms": lat[min(len(lat) - 1, int(0.95 * len(lat)))] if lat else 0.0,
+            "errors_by_type": errors}
+
+
+def _run_one(args_tuple):
+    item, responder = args_tuple
+    started = time.perf_counter()
+    try:
+        text, usage = _normalise(responder(item.prompt))
+        row = {"id": item.id, "status": "ok", "prompt": item.prompt, "response": text,
+               "usage": usage, "metadata": item.metadata}
+        ok = True
+    except Exception as exc:
+        row = {"id": item.id, "status": "error", "prompt": item.prompt, "response": "",
+               "error": f"{type(exc).__name__}: {exc}", "metadata": item.metadata}
+        ok = False
+    row["latency_ms"] = round((time.perf_counter() - started) * 1000, 3)
+    return row, ok
+
+
+def run_batch_concurrent(items, responder, out_path, checkpoint_path=None,
+                         workers: int = 4, retry_failed: bool = False) -> dict:
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+            workers = max(1, int(workers))
+            out = Path(out_path)
+            out.parent.mkdir(parents=True, exist_ok=True)
+            ckpt = Checkpoint(checkpoint_path or str(out) + ".checkpoint.json", fingerprint(items))
+            skip = set(ckpt.completed) | _done_ids_from_output(out)
+            if not retry_failed:
+                skip = skip | set(ckpt.failed)
+            todo = [item for item in items if item.id not in skip]
+            summary = {"total": len(items), "skipped": len(items) - len(todo), "ok": 0, "failed": 0}
+            with out.open("a", encoding="utf-8") as sink:
+                with ThreadPoolExecutor(workers) as pool:
+                    futures = [pool.submit(_run_one, (item, responder)) for item in todo]
+                    for future in as_completed(futures):
+                        row, ok = future.result()
+                        sink.write(json.dumps(row, ensure_ascii=False) + "\n")
+                        sink.flush()
+                        ckpt.mark(row["id"], ok)
+                        summary["ok" if ok else "failed"] += 1
+            summary["remaining"] = 0
+            summary["checkpoint"] = str(ckpt.path)
+            summary["output"] = str(out)
+            return summary
