@@ -595,7 +595,7 @@ class Agent:
                 return "Rolled back skill " + name + " to its previous version."
             return "No previous version found for skill " + name
             action = parts[0].lower()
-            if action in {"bundle", "pin", "curate", "archived", "restore", "tap", "scan", "trust", "quarantine", "release", "lock", "verify", "audit"}:
+            if action in {"bundle", "pin", "curate", "archived", "restore", "tap", "scan", "trust", "quarantine", "release", "lock", "verify", "audit", "market", "duplicates", "consolidate", "snapshot", "rollback"}:
                 return self._skill_curator_command(action, parts[1].strip() if len(parts) > 1 else "")
             skill = find_skill(argument, self.skills)
         if skill is None:
@@ -610,7 +610,7 @@ class Agent:
 
             from . import skill_curator
 
-            names = {"bundle": ["create_bundle", "bundle_skills", "list_bundles"], "pin": ["pin_skill", "pin"], "curate": ["curate", "run_curator"], "archived": ["list_archived", "archived_skills"], "restore": ["restore_skill", "restore"], "tap": ["add_tap", "list_taps", "tap"], "scan": ["scan_skill", "scan_skills"], "trust": ["trust_skill", "set_trust"], "quarantine": ["quarantine_skill", "quarantine"], "release": ["release_skill", "release_quarantine"], "lock": ["lock_skill", "lock"], "verify": ["verify_skill", "verify"], "audit": ["audit_skills", "audit"]}
+            names = {"bundle": ["create_bundle", "bundle_skills", "list_bundles"], "pin": ["pin_skill", "pin"], "curate": ["curate", "run_curator"], "archived": ["list_archived", "archived_skills"], "restore": ["restore_skill", "restore"], "tap": ["add_tap", "list_taps", "tap"], "scan": ["scan_skill", "scan_skills"], "trust": ["trust_skill", "set_trust"], "quarantine": ["quarantine_skill", "quarantine"], "release": ["release_skill", "release_quarantine"], "lock": ["lock_skill", "lock"], "verify": ["verify_skill", "verify"], "audit": ["audit_skills", "audit"], "market": ["marketplace", "list_marketplace", "market"], "duplicates": ["find_duplicates", "duplicates"], "consolidate": ["consolidate_skills", "consolidate"], "snapshot": ["snapshot_skill", "create_snapshot", "snapshot"], "rollback": ["rollback_skill", "rollback"]} "market": ["marketplace", "list_marketplace", "market"], "duplicates": ["find_duplicates", "duplicates"], "consolidate": ["consolidate_skills", "consolidate"], "snapshot": ["snapshot_skill", "create_snapshot", "snapshot"], "rollback": ["rollback_skill", "rollback"]}
             for name in names.get(action, []):
                 func = getattr(skill_curator, name, None)
                 if not callable(func):
