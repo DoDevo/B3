@@ -96,46 +96,43 @@ def _lane_command(agent, command, arg):
 
 def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
     command = (command or "").lower(); arg = (arg or "").strip(); config = agent.config
-    if command in ("/soul", "/context", "/learn", "/proposals",
-            "/voice", "/speak", "/transcribe", "/browser", "/screenshot", "/eval", "/batch"):
+    if command in ("/soul", "/context", "/learn", "/proposals", "/voice", "/speak", "/transcribe", "/browser", "/screenshot", "/eval", "/batch"):
         return _lane_command(agent, command, arg)
     if command == "/catalog":
-            lines = []
-            try:
-                from .plugin_sources import discover_all
-                for item in discover_all():
-                    text = str(item)
-                    if not arg or arg.lower() in text.lower():
-                                lines.append(text)
-            except Exception as error:
-                  lines.append("Catalog discovery unavailable: " + str(error))
-                for skill in getattr(agent, "skills", []):
-                    if not arg or arg.lower() in skill.name.lower():
-                            lines.append("skill: " + skill.name + " - " + skill.description)
-                translator = getattr(agent, "translator", None)
-            heading = translator("catalog.found", count=len(lines)) if translator else (str(len(lines)) + " catalog entries")
-          return heading + chr(10) + (chr(10).join(lines) or "No catalog entries.")
+        lines = []
+        try:
+            from .plugin_sources import discover_all
+            for item in discover_all():
+                text = str(item)
+                if not arg or arg.lower() in text.lower():
+                    lines.append(text)
+        except Exception as error:
+            lines.append("Catalog discovery unavailable: " + str(error))
+        for skill in getattr(agent, "skills", []):
+            if not arg or arg.lower() in skill.name.lower():
+                lines.append("skill: " + skill.name + " - " + skill.description)
+        translator = getattr(agent, "translator", None)
+        heading = translator("catalog.found", count=len(lines)) if translator else (str(len(lines)) + " catalog entries")
+        return heading + chr(10) + (chr(10).join(lines) or "No catalog entries.")
     if command == "/backend":
         if arg:
             agent.config.backend = arg.split()[0]
-                _save_config(agent)
-                try:
-                    from .backends import make_backend
-
-                    agent.backend = make_backend(agent.config, approve=getattr(agent, "approve_action", None))
-                    except Exception as error:
-                            return "Backend set to " + agent.config.backend + " but unavailable: " + str(error)
-                return "Backend: " + str(getattr(agent.config, "backend", "local")) + " (local/docker/ssh/modal/daytona/vercel/custom)"
-                if command == "/lang":
-                    if arg:
-                        agent.config.language = arg.split()[0]
-                        _save_config(agent)
-        from .i18n import get_translator
-        
-                agent.translator = get_translator(agent.config.language)
-                translator = getattr(agent, "translator", None)
-                ready = translator("app.ready") if translator else "ready"
-                return "Language: " + str(getattr(agent.config, "language", "en")) + " - " + ready
+            _save_config(agent)
+            try:
+                from .backends import make_backend
+                agent.backend = make_backend(agent.config, approve=getattr(agent, "approve_action", None))
+            except Exception as error:
+                return "Backend set to " + agent.config.backend + " but unavailable: " + str(error)
+        return "Backend: " + str(getattr(agent.config, "backend", "local")) + " (local/docker/ssh/modal/daytona/vercel/custom)"
+    if command == "/lang":
+        if arg:
+            agent.config.language = arg.split()[0]
+            _save_config(agent)
+            from .i18n import get_translator
+            agent.translator = get_translator(agent.config.language)
+        translator = getattr(agent, "translator", None)
+        ready = translator("app.ready") if translator else "ready"
+        return "Language: " + str(getattr(agent.config, "language", "en")) + " - " + ready
                 if command == "/audit":
                 try:
                     from . import security
