@@ -575,3 +575,84 @@ class SSHSession:
 
 
 __all__ = ["ContainerSession", "SSHSession", "SessionManager", "ShellSession"]
+
+
+# -- audit additions: background process registry, orphan pruning --
+class BackgroundRegistry:
+    """Track long-running local processes started by the agent."""
+
+    def __init__(self, approval=None):
+        self.approval = approval
+        self._procs: Dict[str, subprocess.Popen] = {}
+        self._commands: Dict[str, str] = {}
+
+    def start(self, name: str, command: str, cwd: Optional[str] = None) -> int:
+        command = _check_command(command)
+        if not _approved(self.approval, "background", command):
+            raise BackendError("background command not approved")
+        self.stop(name)
+        proc = subprocess.Popen(command, shell=True, cwd=cwd,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, start_new_session=(os.name != "nt"))
+        self._procs[name] = proc
+        self._commands[name] = command
+        return proc.pid
+
+    def poll(self, name: str) -> Optional[int]:
+        proc = self._procs.get(name)
+        return None if proc is None else proc.poll()
+
+    def running(self) -> List[str]:
+        return sorted(n for n, p in self._procs.items() if p.poll() is None)
+
+    def output(self, name: str, wait: float = 0) -> str:
+        proc = self._procs.get(name)
+        if proc is None:
+            return ""
+        try:
+            out, _ = proc.communicate(timeout=wait or None) if wait else ("", None)
+        except subprocess.TimeoutExpired:
+            return ""
+        return out or ""
+
+    def stop(self, name: str) -> bool:
+        proc = self._procs.pop(name, None)
+        self._commands.pop(name, None)
+        if proc is None or proc.poll() is not None:
+            return False
+        try:
+            if os.name != "nt":
+                os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+            else:
+                proc.terminate()
+            proc.wait(timeout=3)
+        except (OSError, subprocess.TimeoutExpired):
+            try:
+                proc.kill()
+            except OSError:
+                pass
+        return True
+
+    def stop_all(self) -> None:
+        for name in list(self._procs):
+            self.stop(name)
+
+
+def prune_orphan_containers(approval=None, keep=()) -> List[str]:
+    """Remove stopped b3-managed containers not in ``keep`` (by name)."""
+    if not _approved(approval, "docker-session", "prune orphan containers"):
+        raise BackendError("prune not approved")
+    listing = _run_argv(
+        ["docker", "ps", "-a", "--filter", "label=b3.managed=true",
+         "--filter", "status=exited", "--format", "{{.Names}}"],
+        "docker-session", "list orphans", 30)
+    if listing.exit_code != 0:
+        return []
+    removed = []
+    for name in listing.stdout.split():
+        if name in keep:
+            continue
+        result = _run_argv(["docker", "rm", name], "docker-session", "prune", 30)
+        if result.exit_code == 0:
+            removed.append(name)
+    return removed
