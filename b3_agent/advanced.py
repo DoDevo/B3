@@ -29,7 +29,7 @@ ADVANCED_COMMANDS: Dict[str, str] = {
     "/connect": "connect a provider (/connect <provider> [api-key])", "/disconnect": "disconnect a provider",
     "/fallback": "show or set fallback model", "/session": "search or export sessions",
     "/schedule": "scheduled tasks (add/list/remove/run-due)", "/profile": "config profiles",
-    "/persona": "show or switch persona", "/mcp": "MCP servers and tools",
+    "/persona": "show or switch persona", "/catalog": "browse catalog", "/backend": "terminal backend", "/lang": "language", "/mcp": "MCP servers and tools",
     "/delegate": "delegate a task to a subagent", "/plugins": "user plugins (disabled by default)",
     "/gateway": "messaging gateway status", "/soul": "show SOUL context",
     "/context": "show loaded context", "/learn": "propose learning",
@@ -66,8 +66,8 @@ def _lane_command(agent, command, arg):
         "/voice": ("speech", "voice_status"),
         "/speak": ("speech", "speak"),
         "/transcribe": ("speech", "transcribe"),
-        "/browser": ("browser_tools", "browser"),
-        "/screenshot": ("browser_tools", "screenshot")}
+        "/browser": ("browser_tool", "browser"),
+        "/screenshot": ("browser_tool", "screenshot")}
     module_name, func_name = routes[command]
     try:
         import importlib
@@ -99,7 +99,45 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
     if command in ("/soul", "/context", "/learn", "/proposals",
             "/voice", "/speak", "/transcribe", "/browser", "/screenshot"):
         return _lane_command(agent, command, arg)
-    if command == "/audit":
+    if command == "/catalog":
+            lines = []
+            try:
+                from .plugin_sources import discover_all
+
+                for item in discover_all():
+                    text = str(item)
+                    if not arg or arg.lower() in text.lower():
+                        lines.append(text)
+            except Exception as error:
+                lines.append("Catalog discovery unavailable: " + str(error))
+            for skill in getattr(agent, "skills", []):
+                if not arg or arg.lower() in skill.name.lower():
+                    lines.append("skill: " + skill.name + " - " + skill.description)
+            translator = getattr(agent, "translator", None)
+            heading = translator("catalog.found", count=len(lines)) if translator else (str(len(lines)) + " catalog entries")
+            return heading + chr(10) + (chr(10).join(lines) or "No catalog entries.")
+        if command == "/backend":
+            if arg:
+                agent.config.backend = arg.split()[0]
+                _save_config(agent)
+                try:
+                    from .backends import make_backend
+
+                    agent.backend = make_backend(agent.config, approve=getattr(agent, "approve_action", None))
+                except Exception as error:
+                    return "Backend set to " + agent.config.backend + " but unavailable: " + str(error)
+            return "Backend: " + str(getattr(agent.config, "backend", "local")) + " (local/docker/ssh/modal/daytona/vercel/custom)"
+        if command == "/lang":
+            if arg:
+                agent.config.language = arg.split()[0]
+                _save_config(agent)
+                from .i18n import get_translator
+
+                agent.translator = get_translator(agent.config.language)
+            translator = getattr(agent, "translator", None)
+            ready = translator("app.ready") if translator else "ready"
+            return "Language: " + str(getattr(agent.config, "language", "en")) + " - " + ready
+        if command == "/audit":
         try:
             from . import security
             func = getattr(security, "recent_audit", None) or getattr(security, "audit_log", None) or getattr(security, "format_audit", None)
