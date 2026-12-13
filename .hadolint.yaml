@@ -1,0 +1,9 @@
+# Hadolint config for the B3 Dockerfile (used by security.yml).
+# Ignored rules are deliberate; everything else should stay clean.
+ignored:
+  # DL3008: pin apt package versions. The image installs only
+  # ca-certificates and git from the pinned Debian release in the
+  # base image tag; version-pinning them breaks builds when Debian
+  # publishes point updates and removes the old .deb from the mirror.
+  - DL3008
+failure-threshold: warning
