@@ -44,7 +44,7 @@
             # Keep in step with [project] version in pyproject.toml;
             # the release workflow checks the tag against pyproject,
             # and docs/PACKAGING.md lists this as a bump step.
-            version = "0.2.0";
+            version = "0.3.0";
             src = self;
             pyproject = true;
             build-system = [ python.pkgs.setuptools ];
