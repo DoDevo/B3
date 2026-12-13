@@ -143,3 +143,63 @@ class PersistenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class AuditAdditionTests(unittest.TestCase):
+    def test_eval_compare_tags_repeats(self):
+        from b3_agent.evals import aggregate_by_tag, compare_reports, run_repeated
+        cases = [EvalCase(id="a", prompt="p", contains=["mock"], tags=["smoke"])]
+        good = run_evals(cases, MockResponder())
+        bad = run_evals(cases, MockResponder(default="no"))
+        diff = compare_reports(good, bad)
+        self.assertEqual(diff["regressions"], ["a"])
+        self.assertEqual(aggregate_by_tag(good)["smoke"]["passed"], 1)
+        repeated = run_repeated(cases, MockResponder(), repeats=2)
+        self.assertEqual(repeated["mean_score"], 1.0)
+        self.assertEqual(repeated["flaky_cases"], [])
+
+    def test_batch_stats_and_concurrent(self):
+        from b3_agent.batch import batch_stats, run_batch_concurrent
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "out.jsonl"
+            items = [BatchItem(str(i), f"p{i}") for i in range(5)]
+            summary = run_batch_concurrent(items, MockResponder(), out, workers=3)
+            self.assertEqual(summary["ok"], 5)
+            again = run_batch_concurrent(items, MockResponder(), out, workers=3)
+            self.assertEqual(again["skipped"], 5)
+            stats = batch_stats(out)
+            self.assertEqual((stats["rows"], stats["ok"], stats["failed"]), (5, 5, 0))
+
+        def test_monitoring_events_redaction_health(self):
+            from b3_agent.monitoring import EventStore, health_check, redact
+            self.assertNotIn("hunter2", redact("password=hunter2 ok"))
+            self.assertNotIn("sk-abcdefgh123", redact("key sk-abcdefgh123"))
+            with tempfile.TemporaryDirectory() as tmp:
+                db = Path(tmp) / "usage.db"
+                with EventStore(db) as events:
+                    events.emit("cron", "job done token=abc123", level="info", api_key="zzz")
+                    rows = events.recent(component="cron")
+                    self.assertEqual(len(rows), 1)
+                    self.assertNotIn("abc123", rows[0]["message"])
+                    self.assertEqual(rows[0]["fields"]["api_key"], "[redacted]")
+                    self.assertEqual(events.export_jsonl(Path(tmp) / "events.jsonl"), 1)
+                health = health_check(db)
+                self.assertTrue(health["ok"])
+                self.assertFalse(health["telemetry_upload"])
+    
+        def test_persistence_maintenance(self):
+            from b3_agent.persistence import backup_db, db_stats, truncate_messages, update_session_metadata
+            with tempfile.TemporaryDirectory() as tmp:
+                with StateDB(Path(tmp) / "s.db") as db:
+                    db.create_session("a")
+                    for i in range(4):
+                        db.add_message("a", "user", f"m{i}")
+                    self.assertEqual(truncate_messages(db, "a", keep_last=2), 2)
+                    self.assertEqual([m["content"] for m in db.get_messages("a")], ["m2", "m3"])
+                    update_session_metadata(db, "a", {"pinned": True})
+                    self.assertTrue(db.get_session("a")["metadata"]["pinned"])
+                    stats = db_stats(db)
+                    self.assertEqual((stats["sessions"], stats["integrity"]), (1, "ok"))
+                    backup = backup_db(db, Path(tmp) / "backup.db")
+                    self.assertTrue(backup.exists() and backup.stat().st_size > 0)
