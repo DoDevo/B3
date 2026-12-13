@@ -312,3 +312,23 @@ class McpManager:
             client.close()
         self.clients.clear()
         self._loaded = False
+
+
+    def openai_tools(self) -> List[Dict[str, Any]]:
+        return self.tools()
+
+    def has_tool(self, name: str) -> bool:
+        return any(t["function"]["name"] == name for t in self.tools())
+
+    def call_tool(self, name: str, arguments: Optional[Dict[str, Any]] = None,
+                  approve: Optional[ApprovalHook] = None) -> str:
+        return self.call(name, arguments, approve=approve)
+
+    def describe(self) -> str:
+        self._ensure()
+        lines = []
+        for name in sorted(self.clients):
+            tools = ", ".join(str(t.get("name")) for t in self.clients[name].tools)
+            lines.append(f"{name}: {tools or 'no tools'}")
+        lines.extend(self.errors)
+        return "\n".join(lines) if lines else "No MCP servers configured (mcp.json)."
