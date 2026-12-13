@@ -20,6 +20,7 @@ from .self_improve import (
     propose_improvement, record_lesson)
 from .session import Session
 from .skills import find_skill, load_skills, rollback_skill
+from .checkpoints import CheckpointStore, needs_approval
 from .tools import (
     calculate, list_directory, read_text_file, run_command,
     system_info, write_text_file)
@@ -55,9 +56,18 @@ COMMANDS = [
 ]
 
 
+def all_commands():
+    try:
+        from .advanced import ADVANCED_COMMANDS
+    except Exception:
+        return list(COMMANDS)
+    known = {name for name, _ in COMMANDS}
+    return list(COMMANDS) + [item for item in ADVANCED_COMMANDS if item[0] not in known]
+
+
 def help_text():
     lines = ["Commands (type / to see suggestions):"]
-    for name, description in COMMANDS:
+    for name, description in all_commands():
         lines.append("  " + name.ljust(12) + description)
     lines.append("Anything else: just type naturally and B3 will do "
                  "the work here, using tools when needed.")
@@ -124,6 +134,10 @@ class Agent:
         else:
             self.skills = skills or []
         self.active_skill = None
+        self.last_user_text = ""
+        self.stop_requested = False
+        self._mcp_manager = None
+        self._plugin_manager = None
         if not any(m.get("role") == "system" for m in self.session.messages):
             self.session.messages.insert(
                 0, {"role": "system", "content": self.config.system_prompt})
@@ -159,7 +173,79 @@ class Agent:
             return False
         return bool(self.approve_action(description))
 
+    def _chat_with_fallback(self, messages, tools, on_token):
+        try:
+            return self.client.chat(messages, tools=tools, on_token=on_token)
+        except APIError:
+            fallback = getattr(self.config, "fallback_model", "")
+            if not fallback or fallback == self.config.model:
+                raise
+            primary = self.config.model
+            self.config.model = fallback
+            try:
+                return self.client.chat(messages, tools=tools, on_token=on_token)
+            finally:
+                self.config.model = primary
+
+    def _toolset_enabled(self, name):
+        raw = getattr(self.config, "toolsets", "") or ""
+        if not raw.strip():
+            return True
+        enabled = {part.strip() for part in raw.split(",") if part.strip()}
+        groups = {"files": {"read_text_file", "write_text_file", "list_directory"}, "shell": {"run_command"}, "memory": {"memory_save", "memory_recall"}, "skills": {"list_skills", "load_skill"}, "system": {"system_info", "calculate"}}
+        for group, names in groups.items():
+            if name in names:
+                return group in enabled
+        if name.startswith("mcp__"):
+            return "mcp" in enabled
+        if name.startswith("plugin__"):
+            return "plugins" in enabled
+        return True
+
+    def _external_tools(self):
+        tools = []
+        try:
+            if self._mcp_manager is None:
+                from .mcp import McpManager
+                self._mcp_manager = McpManager()
+            tools.extend(self._mcp_manager.openai_tools())
+        except Exception:
+            pass
+        try:
+            if self._plugin_manager is None:
+                from .plugins import PluginManager
+                enabled = [p.strip() for p in (getattr(self.config, "plugins_enabled", "") or "").split(",") if p.strip()]
+                try:
+                    self._plugin_manager = PluginManager(enabled=enabled)
+                except TypeError:
+                    self._plugin_manager = PluginManager()
+            getter = getattr(self._plugin_manager, "openai_tools", None)
+            if callable(getter):
+                tools.extend(getter())
+        except Exception:
+            pass
+        return tools
+
     def execute_tool(self, name, arguments):
+        arguments = arguments or {}
+        if not self._toolset_enabled(name):
+            return "Tool disabled by toolsets setting: " + name
+        if name.startswith(("mcp__", "plugin__")):
+            policy = getattr(self.config, "approval_policy", "ask-write-run")
+            callback = getattr(self, "approve_action", None)
+            if needs_approval(policy, "run") and not (callable(callback) and callback("Run external tool " + name)):
+                return "Cancelled by user."
+            try:
+                self._external_tools()
+                manager = self._mcp_manager if name.startswith("mcp__") else self._plugin_manager
+                return str(manager.call(name, arguments))
+            except Exception as exc:
+                return "External tool failed: " + str(exc)
+        if name == "write_text_file":
+            try:
+                CheckpointStore().snapshot(str(arguments.get("path", "")), reason="write_text_file")
+            except Exception:
+                pass
         args = arguments or {}
         try:
             if name == "read_file":
@@ -350,6 +436,10 @@ class Agent:
             return "Usage: /skill <name>, /skill off, /skill rollback <name>"
         if parts[0].lower() == "off":
             self.active_skill = None
+        self.last_user_text = ""
+        self.stop_requested = False
+        self._mcp_manager = None
+        self._plugin_manager = None
             self._refresh_system_context()
             return "Skill deactivated."
         if parts[0].lower() == "rollback":
