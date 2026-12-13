@@ -1,4 +1,4 @@
-"""Tests for B3 v0.2.0. API and git are mocked; no real key/network."""
+"""Tests for B3 v0.3.0. API and git are mocked; no real key/network."""
 
 import io
 import json
@@ -126,7 +126,7 @@ class TestPlatform(unittest.TestCase):
 
 class TestToolsAndAgent(unittest.TestCase):
     def test_version(self):
-        self.assertEqual(b3_agent.__version__, "0.2.0")
+        self.assertEqual(b3_agent.__version__, "0.3.0")
 
     def test_calculator_and_safety(self):
         self.assertEqual(calculate("2+3*4"), 14)
@@ -278,7 +278,7 @@ def make_repo(folder):
     (root / ".git").mkdir()
     (root / "b3_agent").mkdir()
     (root / "b3_agent" / "__init__.py").write_text(
-        '__version__ = "0.2.0"\n', encoding="utf-8")
+        '__version__ = "0.3.0"\n', encoding="utf-8")
     return root
 
 
