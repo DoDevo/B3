@@ -31,7 +31,11 @@ ADVANCED_COMMANDS: Dict[str, str] = {
     "/schedule": "scheduled tasks (add/list/remove/run-due)", "/profile": "config profiles",
     "/persona": "show or switch persona", "/mcp": "MCP servers and tools",
     "/delegate": "delegate a task to a subagent", "/plugins": "user plugins (disabled by default)",
-    "/gateway": "messaging gateway status", "/toolsets": "enable or disable toolsets",
+    "/gateway": "messaging gateway status", "/soul": "show SOUL context",
+    "/context": "show loaded context", "/learn": "propose learning",
+    "/proposals": "learning proposals", "/voice": "voice status",
+    "/speak": "speak text", "/transcribe": "transcribe audio",
+    "/browser": "browser tool", "/screenshot": "screenshot tool", "/toolsets": "enable or disable toolsets",
     "/approval": "approval policy (ask/ask-write-run/trusted)", "/audit": "approval audit log", "/backup": "create a private backup",
 }
 
@@ -54,8 +58,47 @@ def _plugins(agent: Any) -> PluginManager:
         agent.plugin_manager = manager
     return manager
 
+def _lane_command(agent, command, arg):
+    routes = {"/soul": ("context_files", "load_context"),
+        "/context": ("context_files", "load_context"),
+        "/learn": ("learning", "propose_from_session"),
+        "/proposals": ("learning", "list_proposals"),
+        "/voice": ("speech", "voice_status"),
+        "/speak": ("speech", "speak"),
+        "/transcribe": ("speech", "transcribe"),
+        "/browser": ("browser_tools", "browser"),
+        "/screenshot": ("browser_tools", "screenshot")}
+    module_name, func_name = routes[command]
+    try:
+        import importlib
+        module = importlib.import_module("." + module_name, __package__)
+    except Exception:
+        try:
+            module = importlib.import_module(".speech_browser", __package__)
+        except Exception as exc:
+            return command + " unavailable: " + str(exc)
+    func = getattr(module, func_name, None)
+    if func is None:
+        return command + " unavailable in this build."
+    try:
+        if command == "/learn":
+            return str(func(agent.session))
+        if command == "/proposals" and arg:
+            action, _, rest = arg.partition(" ")
+            handler = getattr(module, action + "_proposal", None)
+            return str(handler(rest.strip())) if handler else "Use /proposals approve|reject <id>"
+        return str(func(arg) if arg else func())
+    except TypeError:
+        return str(func())
+    except Exception as exc:
+        return command + " failed: " + str(exc)
+
+
 def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
     command = (command or "").lower(); arg = (arg or "").strip(); config = agent.config
+    if command in ("/soul", "/context", "/learn", "/proposals",
+            "/voice", "/speak", "/transcribe", "/browser", "/screenshot"):
+        return _lane_command(agent, command, arg)
     if command == "/audit":
         try:
             from . import security
