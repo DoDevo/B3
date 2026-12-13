@@ -428,3 +428,70 @@ __all__ = [
     "KNOWN_BACKENDS", "LocalBackend", "SSHBackend", "SingularityBackend",
     "backend_from_env", "config_from_env", "make_backend",
 ]
+
+
+# -- audit additions: env policy, mount guard, output cap, conformance --
+_SECRET_ENV_MARKERS = ("api_key", "apikey", "token", "password", "passwd",
+                       "secret", "authorization", "credential", "private_key",
+                       "session_key", "access_key")
+
+
+def scrub_env(env: Optional[Mapping] = None, allow=()) -> dict:
+    """Child-process environment with credential-looking vars removed."""
+    source = os.environ if env is None else env
+    allowed = {str(a).upper() for a in allow}
+    clean = {}
+    for key, value in source.items():
+        name = str(key)
+        if name.upper() in allowed:
+            clean[name] = str(value)
+        elif any(marker in name.lower() for marker in _SECRET_ENV_MARKERS):
+            continue
+        else:
+            clean[name] = str(value)
+    return clean
+
+
+def guard_mounts(mounts: Sequence) -> tuple:
+    """Reject docker mounts that would expose the host or credentials."""
+    home = os.path.expanduser("~")
+    blocked = {"/", home, os.path.join(home, ".ssh"), os.path.join(home, ".aws"),
+               os.path.join(home, ".gnupg"), "/etc", "/root", "/var/run", "/run"}
+    checked = []
+    for mount in mounts or ():
+        if not isinstance(mount, (list, tuple)) or len(mount) != 2:
+            raise BackendError("docker mounts must be (host_path, container_path) pairs")
+        host_path = os.path.expanduser(str(mount[0]))
+        if host_path in blocked or host_path.endswith("docker.sock"):
+            raise BackendError("refusing unsafe docker mount: %s" % host_path)
+        if not os.path.isabs(host_path):
+            raise BackendError("docker mount host path must be absolute: %s" % host_path)
+        checked.append((host_path, str(mount[1])))
+    return tuple(checked)
+
+
+def truncate_output(text: str, limit: int = 100000) -> str:
+    """Cap command output for model context, keeping head and tail."""
+    if limit <= 0 or len(text or "") <= limit:
+        return text or ""
+    head = limit // 2
+    tail = limit - head
+    omitted = len(text) - limit
+    return text[:head] + "\n... [%d chars omitted] ...\n" % omitted + text[-tail:]
+
+
+def backend_conformance(backend) -> dict:
+    """Smoke-test a backend: echo works and describe() is sane."""
+    checks = {}
+    try:
+        result = backend.run("echo b3-conformance", timeout=30)
+        checks["echo"] = bool(result.ok and "b3-conformance" in result.stdout)
+    except Exception as exc:
+        checks["echo"] = False
+        checks["error"] = str(exc)
+    try:
+        checks["describe"] = bool(backend.describe().get("kind"))
+    except Exception:
+        checks["describe"] = False
+    checks["ok"] = bool(checks.get("echo") and checks.get("describe"))
+    return checks
