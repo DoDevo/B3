@@ -30,7 +30,7 @@ ADVANCED_COMMANDS: Dict[str, str] = {
     "/fallback": "show or set fallback model", "/session": "search or export sessions",
     "/schedule": "scheduled tasks (add/list/remove/run-due)", "/profile": "config profiles (create/switch/export/import/rename/delete/inspect)",
     "/persona": "show or switch persona", "/catalog": "browse catalog", "/backend": "terminal backend", "/lang": "language", "/mcp": "MCP servers and tools",
-    "/delegate": "delegate a task to a subagent", "/plugins": "user plugins (disabled by default)",
+    "/delegate": "delegate a task to a subagent", "/plugins": "user plugins (list/consent/grant/revoke/enable/disable)",
     "/gateway": "messaging gateway status", "/soul": "show SOUL context",
     "/context": "show loaded context", "/learn": "propose learning", "/eval": "run evals", "/batch": "batch prompts", "/usage": "usage and context",
     "/proposals": "learning proposals", "/voice": "voice status",
@@ -102,8 +102,8 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
         lines = []
         try:
             from .plugin_sources import discover_all
-            for item in discover_all():
-                text = str(item)
+            for item in discover_all().values():
+                text = item.name + " (" + item.kind + ") " + ", ".join(item.capabilities)
                 if not arg or arg.lower() in text.lower():
                     lines.append(text)
         except Exception as error:
@@ -341,6 +341,6 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                     config.plugins_enabled = ",".join(enabled); _save_config(agent)
                     agent.plugin_manager = PluginManager(enabled=enabled)
                     return PLUGIN_WARNING + f"\nEnabled plugins: {config.plugins_enabled or '(none)'}"
-                from .plugin_sources import CapabilityGrants, PluginState, discover_all; return manager.describe() + chr(10) + "Discovered:" + chr(10) + chr(10).join(str(getattr(item, "name", item)) + ": " + "; ".join(CapabilityGrants().consent_summary(item)) for item in discover_all()) + chr(10) + "Plugin state: " + str(getattr(PluginState(), "state", {}))
+                from .plugin_sources import CapabilityGrants, PluginState, discover_all; sources = discover_all(); grants = CapabilityGrants(data_dir() / "plugin-grants.json"); state = PluginState(data_dir() / "plugin-state.json"); action = parts[0].lower() if parts else "list"; name = parts[1].split()[0] if len(parts) > 1 and parts[1].split() else ""; return ((grants.grant(sources[name], parts[1].split()[1:] or sources[name].capabilities), state.set_enabled(name, True), "Granted " + ", ".join(parts[1].split()[1:] or sources[name].capabilities) + " to " + name + "; enabled.")[2] if action == "grant" and name in sources else (grants.revoke(name), state.set_enabled(name, False), "Revoked grants for " + name + "; disabled.")[2] if action == "revoke" and name else chr(10).join(grants.consent_summary(sources[name])) + chr(10) + "Run /plugins grant " + name + " to consent and enable, or /plugins revoke " + name + " to revoke." if action == "consent" and name in sources else "Unknown plugin: " + name + ". Discovered: " + ", ".join(sources) if action in ("grant", "consent") else manager.describe() + chr(10) + "Discovered:" + chr(10) + chr(10).join(item.name + " (" + item.kind + "): " + "; ".join(grants.consent_summary(item)) for item in sources.values()) + chr(10) + "Enabled in state: " + ", ".join(sorted(state.enabled)) + chr(10) + "Use /plugins consent <name>, /plugins grant <name> [capabilities...], /plugins revoke <name>.")
                 if command == "/gateway": return gateway_status() if gateway_status else "Gateway unavailable. Start it with: B3 gateway"
             return None
