@@ -163,7 +163,11 @@ def _call_factory(factory: Callable, parent: Any, session: Any,
     if any(p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
         return factory(**offered)
     named = {k: v for k, v in offered.items() if k in params}
-    if named:
+    required = [p.name for p in params.values()
+                if p.default is inspect.Parameter.empty
+                and p.kind in (inspect.Parameter.POSITIONAL_OR_KEYWORD,
+                               inspect.Parameter.KEYWORD_ONLY)]
+    if named and all(name in named for name in required):
         return factory(**named)
     positional = [p for p in params.values() if p.kind in
                   (inspect.Parameter.POSITIONAL_ONLY,
