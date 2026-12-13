@@ -210,3 +210,113 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# -- audit additions: generic events, redaction, health, local export --
+import re as _re
+import shutil as _shutil
+
+_SECRET_PATTERNS = [
+    _re.compile(r"(?i)(api[_-]?key|token|secret|password|authorization)(\s*[:=]\s*|\s+)(\S+)"),
+    _re.compile(r"(?i)bearer\s+\S+"),
+    _re.compile(r"sk-[A-Za-z0-9_-]{8,}"),
+]
+
+
+def redact(text: str) -> str:
+    out = str(text)
+    out = _SECRET_PATTERNS[0].sub(lambda m: m.group(1) + m.group(2) + "[redacted]", out)
+    out = _SECRET_PATTERNS[1].sub("Bearer [redacted]", out)
+    return _SECRET_PATTERNS[2].sub("[redacted]", out)
+
+
+def redact_mapping(data: dict) -> dict:
+    clean = {}
+    for key, value in (data or {}).items():
+        if _re.search(r"(?i)key|token|secret|password|authorization", str(key)):
+            clean[key] = "[redacted]"
+        elif isinstance(value, dict):
+            clean[key] = redact_mapping(value)
+        elif isinstance(value, str):
+            clean[key] = redact(value)
+        else:
+            clean[key] = value
+    return clean
+
+
+class EventStore:
+    """Local structured event log; stored redacted, exported only on
+    explicit user request.  No emitter/upload path exists here."""
+
+    def __init__(self, path=None):
+        self.path = Path(path) if path else default_db_path()
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._db = sqlite3.connect(str(self.path))
+        self._db.row_factory = sqlite3.Row
+        self._db.execute("CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY "
+                         "AUTOINCREMENT, ts REAL NOT NULL, component TEXT NOT NULL, "
+                         "level TEXT NOT NULL DEFAULT 'info', message TEXT NOT NULL, "
+                         "fields TEXT NOT NULL DEFAULT '{}')")
+        self._db.commit()
+
+    def close(self):
+        self._db.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def emit(self, component: str, message: str, level: str = "info", **fields) -> int:
+        cur = self._db.execute(
+            "INSERT INTO events(ts,component,level,message,fields) VALUES(?,?,?,?,?)",
+            (time.time(), str(component), str(level), redact(message),
+             json.dumps(redact_mapping(fields))))
+        self._db.commit()
+        return int(cur.lastrowid)
+
+    def recent(self, component=None, level=None, limit: int = 50) -> list[dict]:
+        clauses, params = [], []
+        if component:
+            clauses.append("component=?")
+            params.append(component)
+        if level:
+            clauses.append("level=?")
+            params.append(level)
+        where = (" WHERE " + " AND ".join(clauses)) if clauses else ""
+        rows = self._db.execute(f"SELECT * FROM events{where} ORDER BY id DESC LIMIT ?",
+                                (*params, int(limit)))
+        out = []
+        for row in rows:
+            data = dict(row)
+            data["fields"] = json.loads(data["fields"] or "{}")
+            out.append(data)
+        return out
+
+    def export_jsonl(self, path) -> int:
+        rows = list(reversed(self.recent(limit=100000)))
+        out = Path(path)
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
+        return len(rows)
+
+
+def health_check(path=None) -> dict:
+    db_path = Path(path) if path else default_db_path()
+    result = {"db": str(db_path), "exists": db_path.exists(), "integrity": "unknown",
+              "writable": os.access(db_path.parent, os.W_OK) if db_path.parent.exists() else False,
+              "free_disk_mb": None, "telemetry_upload": False}
+    try:
+        result["free_disk_mb"] = round(_shutil.disk_usage(db_path.parent).free / 1e6, 1)
+    except OSError:
+        pass
+    if db_path.exists():
+        try:
+            conn = sqlite3.connect(f"file:{db_path}?mode=ro", uri=True)
+            result["integrity"] = conn.execute("PRAGMA integrity_check").fetchone()[0]
+            conn.close()
+        except sqlite3.Error as exc:
+            result["integrity"] = f"error: {exc}"
+    result["ok"] = result["integrity"] in ("ok", "unknown") and result["writable"]
+    return result
