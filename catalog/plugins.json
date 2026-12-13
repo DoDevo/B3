@@ -1,0 +1,112 @@
+{
+  "schema_version": 1,
+  "kind": "plugins",
+  "name": "B3 plugin catalog",
+  "description": "Built-in capability packs shipped with B3, plus the format third-party entries must follow. See docs/CATALOG.md.",
+  "entries": [
+    {
+      "id": "scheduler",
+      "name": "Scheduler",
+      "description": "Run B3 tasks on a schedule, such as a morning summary or a nightly backup check.",
+      "category": "automation",
+      "version": "1.0.0",
+      "source": "builtin",
+      "entrypoint": "b3_agent.cron",
+      "platforms": ["windows", "linux", "termux"],
+      "requires_env": [],
+      "capabilities": ["schedule.create", "schedule.list", "schedule.cancel"],
+      "tags": ["cron", "reminders", "automation"]
+    },
+    {
+      "id": "messaging-gateway",
+      "name": "Messaging gateway",
+      "description": "Talk to B3 from chat apps through a single gateway process.",
+      "category": "messaging",
+      "version": "1.0.0",
+      "source": "builtin",
+      "entrypoint": "b3_agent.gateway",
+      "platforms": ["windows", "linux", "termux"],
+      "requires_env": [],
+      "capabilities": ["messages.receive", "messages.send"],
+      "tags": ["chat", "gateway"]
+    },
+    {
+      "id": "web-browser",
+      "name": "Web browser",
+      "description": "Open pages, read them and act on them in a real browser session.",
+      "category": "web",
+      "version": "1.0.0",
+      "source": "builtin",
+      "entrypoint": "b3_agent.browser",
+      "platforms": ["windows", "linux"],
+      "requires_env": [],
+      "capabilities": ["web.open", "web.read", "web.act"],
+      "tags": ["browser", "web"]
+    },
+    {
+      "id": "voice",
+      "name": "Voice",
+      "description": "Speak to B3 and hear replies read aloud.",
+      "category": "voice",
+      "version": "1.0.0",
+      "source": "builtin",
+      "entrypoint": "b3_agent.voice",
+      "platforms": ["windows", "linux", "termux"],
+      "requires_env": [],
+      "capabilities": ["voice.listen", "voice.speak"],
+      "tags": ["speech", "audio"]
+    },
+    {
+      "id": "mcp-bridge",
+      "name": "MCP bridge",
+      "description": "Connect Model Context Protocol servers so their tools appear inside B3.",
+      "category": "integration",
+      "version": "1.0.0",
+      "source": "builtin",
+      "entrypoint": "b3_agent.mcp",
+      "platforms": ["windows", "linux", "termux"],
+      "requires_env": [],
+      "capabilities": ["tools.import", "tools.call"],
+      "tags": ["mcp", "tools", "integration"]
+    },
+    {
+      "id": "knowledge-search",
+      "name": "Knowledge search",
+      "description": "Index local documents and answer questions from them with citations.",
+      "category": "knowledge",
+      "version": "1.0.0",
+      "source": "builtin",
+      "entrypoint": "b3_agent.rag",
+      "platforms": ["windows", "linux", "termux"],
+      "requires_env": [],
+      "capabilities": ["documents.index", "documents.search"],
+      "tags": ["rag", "documents", "search"]
+    },
+    {
+      "id": "task-board",
+      "name": "Task board",
+      "description": "A small kanban board for tracking longer pieces of work.",
+      "category": "productivity",
+      "version": "1.0.0",
+      "source": "builtin",
+      "entrypoint": "b3_agent.kanban",
+      "platforms": ["windows", "linux", "termux"],
+      "requires_env": [],
+      "capabilities": ["tasks.create", "tasks.move", "tasks.list"],
+      "tags": ["kanban", "tasks"]
+    },
+    {
+      "id": "dashboard",
+      "name": "Dashboard",
+      "description": "A local web dashboard for sessions, settings and activity.",
+      "category": "interface",
+      "version": "1.0.0",
+      "source": "builtin",
+      "entrypoint": "b3_agent.dashboard",
+      "platforms": ["windows", "linux", "termux"],
+      "requires_env": [],
+      "capabilities": ["ui.dashboard"],
+      "tags": ["web", "ui", "settings"]
+    }
+  ]
+}
