@@ -200,7 +200,7 @@ class ActivityLineTests(unittest.TestCase):
         renderer = plain()
         self.assertEqual(renderer.spinner(0, "Working", elapsed=3),
                          "- Working... (3.0s)")
-        self.assertTrue(renderer.spinner(1).startswith("\\\\"))
+        self.assertTrue(renderer.spinner(1).startswith(chr(92)))
         self.assertNotEqual(renderer.spinner(0), renderer.spinner(1))
 
     def test_thinking_and_tool_lines(self):
