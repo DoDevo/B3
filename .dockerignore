@@ -1,0 +1,46 @@
+# Keep the build context small and secret-free. The Dockerfile already
+# copies an explicit file list, so this is defense in depth: nothing
+# below should ever be sent to the Docker daemon, let alone an image.
+
+# Secrets and local config (never bake provider keys into an image)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Version control and editor state
+.git
+.github
+.idea
+.vscode
+.direnv
+
+# Python caches and build artifacts
+__pycache__
+**/__pycache__
+*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+build
+
+dist
+*.egg-info
+.venv
+venv
+result
+result-*
+
+# Tests, docs, and site sources are not runtime files
+tests
+docs
+examples
+website
+
+# Local agent state and scratch
+.b3
+workspace
+*.log
+*.tmp
+.DS_Store
