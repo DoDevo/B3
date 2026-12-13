@@ -228,3 +228,40 @@ class CuratorTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class BackupAndWellKnownTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.data = Path(self.tmp.name) / "data"
+
+    def test_backup_and_restore(self):
+        skillhub.install_skill(
+            "https://example.com/keep/SKILL.md", data_dir=self.data,
+            approved=True, fetch=Mock(return_value=skill_text("keep")))
+        archive = Path(self.tmp.name) / "backup.zip"
+        made = curator.backup_skills(archive, data_dir=self.data)
+        self.assertGreater(made["files"], 0)
+        shutil.rmtree(Path(self.data) / "skills" / "keep")
+        with self.assertRaises(curator.CuratorError):
+            curator.restore_backup(archive, data_dir=self.data)
+        curator.restore_backup(archive, data_dir=self.data, approved=True)
+        names = [s["name"] for s in skillhub.list_installed(self.data)]
+        self.assertEqual(names, ["keep"])
+
+    def test_wellknown_tap_source_urls(self):
+        self.assertEqual(
+            curator.wellknown_index_url("https://example.com"),
+            "https://example.com/.well-known/skills/index.json")
+        tap = curator.add_wellknown_tap("site", "https://example.com",
+                                        data_dir=self.data)
+        self.assertEqual(tap["kind"], "well-known")
+        payload = json.dumps({"skills": [
+            {"name": "web-skill", "description": "from a site",
+             "files": ["SKILL.md"]}]})
+        result = curator.fetch_all_taps(
+            data_dir=self.data, fetch=Mock(return_value=payload))
+        self.assertEqual(
+            result["skills"][0]["source"],
+            "https://example.com/.well-known/skills/web-skill/SKILL.md")
