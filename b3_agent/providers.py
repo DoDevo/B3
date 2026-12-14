@@ -50,9 +50,9 @@ def _p(name, label, base, model="", auth="api_key", url="", env="", notes=""):
 
 # id, label, base_url, default_model, auth_type, auth/key URL, env var, notes
 _CATALOGUE = [
-    ("nous", "Nous Portal", "https://inference-api.nousresearch.com/v1", "", "device_code",
+    ("nous", "Nous Portal", "https://inference-api.nousresearch.com/v1", "", "api_key",
      "https://portal.nousresearch.com", "NOUS_API_KEY",
-     "Browser device-code connection. API use draws on Nous Portal credits/subscription; check your balance in the portal. B3 can also use your own Nous API key."),
+     "Log in at the Nous Portal, create or copy your own Nous API key there, then paste it into B3 (hidden). B3 does not use another app's OAuth client. API use draws on Nous Portal credits/subscription; check your balance in the portal. B3 can also use your own Nous API key."),
     ("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openrouter/free", "api_key",
      "https://openrouter.ai/keys", "OPENROUTER_API_KEY", "One key, many models; free models end with :free."),
     ("openai", "OpenAI", "https://api.openai.com/v1", "", "api_key",
@@ -152,9 +152,9 @@ def apply_profile(config: Any, name: Any, api_key: str = "", model: str = "") ->
         config.base_url = profile.base_url
     if profile.default_model:
         config.model = profile.default_model
-    if not profile.needs_key and not getattr(config, "api_key", ""):
+    if not profile.needs_key:
         config.api_key = profile.name
-    if api_key:
+    if api_key and profile.needs_key:
         config.api_key = api_key
     if model:
         config.model = model
