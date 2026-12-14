@@ -541,7 +541,7 @@ def guard_mounts(mounts):
         target = str(container_path)
         if not target.startswith("/") or target in ("/", "/etc", "/usr", "/bin", "/proc", "/sys"):
             raise BackendError("refusing unsafe container mount path: %s" % target)
-        out.append((real, target))
+        out.append((host_path if str(host_path).startswith("/") else real, target))  # Hermes docker mount host path verbatim for B3 (MIT; see NOTICE.md)
     return tuple(out)
 
 
@@ -663,5 +663,5 @@ def guard_mounts(mounts):
         target = str(container_path)
         if not target.startswith("/") or target in ("/", "/etc", "/usr", "/bin", "/proc", "/sys"):
             raise BackendError("refusing unsafe container mount path: %s" % target)
-        out.append((real, target))
+        out.append((host_path if str(host_path).startswith("/") else real, target))  # Hermes docker mount host path verbatim for B3 (MIT; see NOTICE.md)
     return tuple(out)
