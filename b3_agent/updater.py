@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -29,7 +30,10 @@ def find_repo_root(start=None):
     if here.is_file():
         here = here.parent
     for folder in [here] + list(here.parents):
-        if (folder / ".git").exists():
+        # Only a real B3 clone: a pip install inside another
+        # project's repo must never pull that unrelated repo.
+        if ((folder / ".git").exists() and (folder / "b3.py").is_file()
+                and (folder / "b3_agent" / "updater.py").is_file()):
             return folder
     return None
 
@@ -47,12 +51,26 @@ def git_install_instructions(info=None):
 
 
 def pip_upgrade_command():
-    return sys.executable + " -m pip install --upgrade " + PIP_SOURCE
+    command = [sys.executable, "-m", "pip", "install",
+               "--upgrade", PIP_SOURCE]
+    # Quote so the printed command still works when the Python
+    # path contains spaces (common on Windows/macOS).
+    if os.name == "nt":
+        return subprocess.list2cmdline(command)
+    return shlex.join(command)
 
 
 def _default_runner(command, cwd=None, timeout=300):
+    # stdin closed and no credential prompt: an auto-check on open
+    # must never hang waiting for a password/host-key answer.
+    # UTF-8/replace so unicode commit subjects cannot crash decoding
+    # on a legacy Windows codepage.
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
     return subprocess.run(command, cwd=str(cwd) if cwd else None,
-                          capture_output=True, text=True, timeout=timeout)
+                          capture_output=True, text=True,
+                          encoding="utf-8", errors="replace",
+                          stdin=subprocess.DEVNULL, env=env,
+                          timeout=timeout)
 
 
 def _run(runner, command, cwd=None, timeout=300):
@@ -100,7 +118,8 @@ def _restart(exec_fn=None):
     if sys.argv and sys.argv[0].endswith(".py"):
         exec_function(sys.executable, [sys.executable] + sys.argv)
     else:
-        exec_function(sys.executable, [sys.executable, "-m", "b3_agent"])
+        exec_function(sys.executable, [sys.executable, "-m", "b3_agent"]
+                      + sys.argv[1:])
 
 
 def run_upgrade(root=None, runner=None, print_fn=print, restart=False,
@@ -175,7 +194,16 @@ def run_upgrade(root=None, runner=None, print_fn=print, restart=False,
     try:
         new_count = int((count_result.stdout or "0").strip())
     except ValueError:
-        new_count = 0
+        new_count = -1
+    if count_result.returncode != 0 or new_count < 0:
+        # A failed comparison (missing upstream, shallow clone) is
+        # not proof of being up to date.
+        say("Update check skipped (could not compare with "
+            + upstream + "). Opening B3 v" + old_version + "."
+            if quiet else
+            "✗ Could not compare with " + upstream
+            + "; B3 keeps working on v" + old_version + ".")
+        return {"status": "error", "messages": messages}
     if new_count == 0:
         if not quiet:
             say("✓ B3 is already up to date: v" + old_version
@@ -243,9 +271,12 @@ def run_upgrade(root=None, runner=None, print_fn=print, restart=False,
               "old_version": old_version, "new_version": new_version,
               "old_commit": old_commit, "new_commit": new_commit,
               "new_commits": new_commits}
-    if restart:
+    if restart and check_code == 0:
         say("Restarting B3...")
         _restart(exec_fn=exec_fn)
+    elif restart:
+        say("Not restarting into a version that failed its "
+            "self-check. Fix it or roll back, then reopen B3.")
     return result
 
 
