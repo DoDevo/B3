@@ -1394,3 +1394,6 @@ __all__ += ["marketplace_search", "marketplace_catalog", "backup_skills", "resto
             "curator_due", "record_curator_run", "mark_skill_provenance", "adopt_skill",
             "curator_eligible", "seed_first_seen", "dry_run_curator",
             "consolidate_umbrella", "prune_curator_backups"]
+
+import time  # used by curator status/dry-run helpers above
+__all__ = [n for n in __all__ if n not in ("marketplace_catalog", "find_duplicate_skills")]
