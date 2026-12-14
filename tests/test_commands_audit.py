@@ -120,7 +120,7 @@ class HelpVsDispatch(unittest.TestCase):
         from b3_agent.agent import COMMANDS, all_commands, help_text
         from b3_agent.advanced import ADVANCED_COMMANDS
         cls.commands, cls.advanced = COMMANDS, ADVANCED_COMMANDS
-        cls.all_commands, cls.help_text = all_commands, help_text
+        cls.all_commands, cls.help_text = staticmethod(all_commands), staticmethod(help_text)
 
     @classmethod
     def tearDownClass(cls):
