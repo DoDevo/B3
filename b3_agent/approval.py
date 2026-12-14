@@ -105,8 +105,8 @@ _FLOOR_RULES: list[tuple[str, re.Pattern[str], str]] = [
     ("credential-exfiltration", re.compile(
         r"\b(?:curl|wget|scp|nc|netcat)\b[^|;&]*(?:\.env(?!\.example)|id_rsa|id_ed25519|\.aws/credentials|\.ssh/)"),
      "sends a credential file over the network"),
-    ("drop-database", re.compile(r"(?i)\bdrop\s+database\b"),
-     "drops an entire database"),
+    ("find-delete-root", re.compile(r"\bfind\s+(?:/|~|~/|\$home|\.)(?=\s|$)[^|;&]*(?:-delete\b|-exec\s+rm\b)"), "find -delete/-exec rm from root, home, or current tree"), ("drop-database", re.compile(r"(?i)\bdrop\s+database\b"),  # Hermes approval hardline for B3 (MIT; see NOTICE.md)
+     "find -delete/-exec rm from root, home, or current tree"), ("drop-database", re.compile(r"(?i)\bdrop\s+database\b"), "drops an entire database"),
 ]
 
 
@@ -154,7 +154,7 @@ class SessionRules:
     def add(self, pattern: str, action: Decision = Decision.ALLOW, *,
             ttl_seconds: Optional[float] = None,
             max_uses: Optional[int] = None, note: str = "") -> SessionRule:
-        if action is Decision.ASK:
+        if action is Decision.ASK or pattern.strip() in ("*", "**") or not pattern.strip() or any(op in pattern for op in ("&&", "||", ";", "|", "`", "$(")):  # Hermes approval session rules for B3 (MIT; see NOTICE.md)
             raise ValueError("a session rule must allow or deny")
         rule = SessionRule(pattern.strip(), action, ttl_seconds=ttl_seconds,
                            max_uses=max_uses, note=note)
