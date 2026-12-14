@@ -32,7 +32,7 @@ def _connect_local(config, profile):
 
 
 def connect_provider(config, name, *, getpass_fn=None, ping_fn=None, store=None, print_fn=print):
-    profile = get_profile(name)
+    profile, _exc = _call(lambda: get_profile(name))
     if profile is None: return f"Unknown provider {name!r}. Run /providers to see the catalogue."
     if not profile.needs_key: return _connect_local(config, profile)
     print_fn(connect_instructions(profile))
