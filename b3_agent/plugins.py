@@ -547,3 +547,5 @@ def load_plugin_with_context(folder, grants=None, config=None, env=None):
     return {"manifest": manifest, "ok": True, "context": ctx, "tools": ctx.tools,
             "schemas": ctx.schemas, "hooks": ctx.hooks, "commands": ctx.commands,
             "cli_commands": ctx.cli_commands, "skills": ctx.skills, "providers": ctx.providers}
+
+import os  # used by discovery/loading helpers above
