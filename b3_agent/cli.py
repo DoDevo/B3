@@ -73,8 +73,8 @@ def build_parser():
                     "Use `b3 upgrade` to update immediately.")
     parser.add_argument("--version", action="version",
                         version=version_text())
-    parser.add_argument("--upgrade", action="store_true",
-                        help="fetch the latest B3 from GitHub and update")
+    parser.add_argument("--setup", action="store_true", help="run the provider setup wizard (including Nous Portal)"); parser.add_argument("--upgrade", action="store_true",
+                        parser.add_argument("--upgrade", action="store_true", help="fetch the latest B3 from GitHub and update")
     parser.add_argument("--no-upgrade", action="store_true",
                         help="skip the automatic upgrade check this run")
     parser.add_argument("--ask", metavar="MESSAGE",
@@ -196,9 +196,13 @@ def setup_wizard(config, input_fn=input, getpass_fn=getpass.getpass):
     print("Choose a provider:")
     print("  1  OpenRouter free (default) - https://openrouter.ai/keys")
     print("  2  Custom OpenAI-compatible base URL")
-    print("  3  Local Ollama - http://localhost:11434/v1")
+    print("  3  Local Ollama (no API key) - http://localhost:11434/v1")
+    print("  4  Nous Portal - https://portal.nousresearch.com")
+    print("  5  All providers (full catalogue)")
     try:
         choice = input_fn("Choice [1]: ").strip() or "1"
+        if choice in {"4", "nous"}: print(connect_provider(config, "nous", getpass_fn=getpass_fn)); return config.provider == "nous"
+        if choice == "5": return _provider_setup(config) == 0
         if choice == "3":
             base, model_default = "http://localhost:11434/v1", "llama3.1"
         elif choice == "2":
@@ -209,9 +213,7 @@ def setup_wizard(config, input_fn=input, getpass_fn=getpass.getpass):
                 return False
         else:
             base, model_default = DEFAULT_BASE_URL, DEFAULT_MODEL
-        key = getpass_fn("Paste your API key (hidden): ").strip()
-        if not key and choice == "3":
-            key = "ollama"
+        key = "ollama" if choice == "3" else getpass_fn("Paste your API key (hidden): ").strip()
         if not key:
             print(SETUP_TEXT)
             return False
@@ -220,6 +222,7 @@ def setup_wizard(config, input_fn=input, getpass_fn=getpass.getpass):
         print()
         return False
     config.base_url = base
+        config.provider = {"3": "ollama", "2": "custom"}.get(choice, "openrouter")
     config.api_key = key
     config.model = model or model_default
     config.save_env(".env")
@@ -364,8 +367,8 @@ def chat(config, continue_session=False, no_upgrade=False):
             settings_menu(config, agent=agent)
             print()
             continue
-        if text == "/setup":
-            setup_wizard(config)
+        if text == "/setup" or (text.split()[0] in {"/connect", "/auth"} and len(text.split()) > 1):
+            setup_wizard(config) if text == "/setup" else print(connect_provider(config, text.split()[1]))
             print()
             continue
         if text.startswith("/"):
@@ -427,6 +430,7 @@ def _subcommand(argv):
     name = argv[0]
     rest = argv[1:]
     config = Config.from_env()
+
     if name == "setup":
         return _provider_setup(config)
     if name == "completion":
@@ -509,8 +513,10 @@ def _subcommand(argv):
             return 2
         print(func(*rest))
         return 0
-    if name in {"auth", "models", "providers", "config", "catalog", "plugins", "mcp", "profile", "eval", "batch", "usage", "completion", "import-hermes", "acp", "lsp", "dashboard"}:
+    if name in {"connect", "auth"} and rest: print(connect_provider(Config.from_env(), rest[0])); return 0
+    if name in {"auth", "models", "providers", "provider", "disconnect", "config", "catalog", "plugins", "mcp", "profile", "eval", "batch", "usage", "completion", "import-hermes", "acp", "lsp", "dashboard"}:
         config = Config.from_env()
+    
         agent = Agent(config=config, approve_run=_approve, approve_action=_approve)
         print(agent.handle("/" + name + (" " + " ".join(rest) if rest else "")))
         return 0
@@ -523,7 +529,7 @@ def main(argv=None):
         result = run_upgrade(restart=True, self_check_fn=self_check)
         return 0 if result.get("status") in {
             "updated", "up_to_date", "pip"} else 1
-    if argv and argv[0] in {"setup", "doctor", "auth", "models", "providers", "config", "backup", "restore", "backup-inspect", "completion", "import-hermes", "acp", "lsp", "dashboard", "cron", "catalog", "plugins", "mcp", "profile", "eval", "batch", "usage"}:
+    if argv and argv[0] in {"setup", "doctor", "auth", "connect", "disconnect", "provider", "models", "providers", "config", "backup", "restore", "backup-inspect", "completion", "import-hermes", "acp", "lsp", "dashboard", "cron", "catalog", "plugins", "mcp", "profile", "eval", "batch", "usage"}:
         result = _subcommand(list(argv))
         if result is not None:
             return result
@@ -538,6 +544,7 @@ def main(argv=None):
     if args.check:
         return self_check()
     config = Config.from_env()
+    if args.setup: return 0 if setup_wizard(config) else 1
     if args.base_url:
         config.base_url = args.base_url
     if args.model:
