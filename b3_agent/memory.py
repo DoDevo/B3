@@ -397,3 +397,26 @@ class MemoryStore:
 
 
 MemoryStore.list = lambda self, limit=None, target=None: ([e for e in self.entries if not target or e.target == normalize_target(target)][-max(0, int(limit)):] if limit else [e for e in self.entries if not target or e.target == normalize_target(target)])
+
+
+# Hermes agent/memory_manager.py parity (renamed for B3; see NOTICE.md):
+# forget by id/text and render query-relevant memory for the prompt.
+def _memory_forget(self, key):
+    wanted = str(key or "")
+    before = len(self.entries)
+    self.entries = [e for e in self.entries if e.id != wanted and wanted.lower() not in e.text.lower()]
+    if len(self.entries) != before:
+        self._save()
+        return True
+    return False
+
+
+def _memory_context_text(self, query="", limit=10):
+    rows = self.search(query, limit=limit) if query else list(self.entries)[-int(limit or 10):]
+    if not rows:
+        return self.format_for_prompt()
+    return "\n".join(e.text for e in rows if not scan_memory_text(e.text))
+
+
+MemoryStore.forget = _memory_forget
+MemoryStore.context_text = _memory_context_text
