@@ -1009,3 +1009,15 @@ try:
     })
 except Exception:
     pass
+
+# Correct x_search to web_search's limit= parameter.
+def x_search(query, limit=5, **kwargs):
+    import os as _os
+    if not (_os.environ.get("XAI_API_KEY") or _os.environ.get("B3_X_API_KEY")):
+        return {"ok": False, "unavailable": True, "error": "x_search not configured (set XAI_API_KEY)"}
+    return web_search(f"site:x.com {query}", limit=limit, **kwargs)
+HERMES_WEB_ALIASES["x_search"] = x_search
+try:
+    _HANDLERS["x_search"] = lambda args, env: x_search(args.get("query") or "", limit=args.get("limit", 5))
+except Exception:
+    pass
