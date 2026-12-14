@@ -863,3 +863,40 @@ CommandRisk.__repr__ = lambda self: (
     f"CommandRisk(level={self.level!r}, reasons={self.reasons!r}, "
     f"command={redact_secrets(self.command)[:200]!r})"
 )
+
+
+# Lane 10 correction: match the real AuditLog.record signature
+# (event, decision, subject, *, risk, reasons, actor, metadata).
+def _audit_record(self, event, decision, subject, *, risk=None, reasons=(), actor="user", metadata=None):
+    meta = dict(metadata or {})
+    meta.pop("_prev", None)
+    meta.pop("_hash", None)
+    return _lane10_audit_record(
+        self,
+        redact_secrets(str(event))[:120],
+        redact_secrets(str(decision))[:120],
+        subject,
+        risk=risk,
+        reasons=[redact_secrets(str(r))[:200] for r in (reasons or ())],
+        actor=redact_secrets(str(actor))[:80],
+        metadata=meta,
+    )
+
+
+AuditLog.record = _audit_record
+AuditLog.recent = _audit_read
+_lane10_mark = mark_untrusted
+
+
+def mark_untrusted(content, source="tool output"):
+    return _lane10_mark(content, source)
+
+
+_lane10_scan_write = scan_before_write
+
+
+def scan_before_write(path, content):
+    findings = _lane10_scan_write(path, content)
+    if any(f.kind == "sensitive-filename" for f in findings):
+        findings = [f for f in findings if f.kind != "sensitive-file"]
+    return findings
