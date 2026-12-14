@@ -102,7 +102,7 @@ class LearningTests(unittest.TestCase):
             self.assertEqual(proposal.status, "approved")
             entries = json.loads(
                 (data / "memory.json").read_text(encoding="utf-8"))
-            self.assertIn("short answers", entries[0]["text"])
+            self.assertIn("short answers", entries["entries"][0]["text"])
             with self.assertRaises(learning.LearningError):
                 learning.approve_proposal(created[0].id, data)
 
@@ -194,7 +194,7 @@ class ImporterTests(unittest.TestCase):
             self.assertEqual(report["memory_entries_added"], 2)
             entries = json.loads((data / "memory.json").read_text(
                 encoding="utf-8"))
-            self.assertIn("imported", entries[0]["tags"])
+            self.assertIn("imported", entries["entries"][0]["tags"])
 
     def test_include_secrets_is_explicit(self):
         with tempfile.TemporaryDirectory() as tmp:
