@@ -486,3 +486,35 @@ def handle_advanced(agent, raw):
             return "Restart B3 by running B3 again; config and session are saved."
         return _handle_advanced_v1(agent, "/status")
     return _handle_advanced_v1(agent, raw)
+
+
+# agent.py calls handle_advanced(agent, command, argument); the wrappers
+# above accept (agent, raw). Accept both, and align overlapping help
+# descriptions with agent.COMMANDS so /help has one meaning per command.
+ADVANCED_COMMANDS.update({
+    "/model": "Show or change the model: /model <name>",
+    "/update": "Alias for /upgrade",
+    "/version": "Show B3 version and commit",
+    "/memory": "List/search/forget/export long-term memory",
+    "/catalog": "Show the full provider/model catalogue",
+    "/backend": "Show or switch the tool backend",
+    "/profile": "Show or switch the config profile",
+    "/lang": "Show or switch the interface language",
+    "/skill": "List or show a skill: /skill <name>",
+    "/learn": "Save a memory: /learn <text>",
+    "/config": "Show configuration (API key is masked)",
+    "/usage": "Show token usage for this session",
+    "/history": "Show conversation history",
+    "/clear": "Clear conversation history",
+    "/save": "Save the session as JSON",
+    "/exit": "Quit B3",
+    "/skills": "List available skills",
+})
+_handle_advanced_v2 = handle_advanced
+
+
+def handle_advanced(agent, raw, argument=""):
+    text = (raw or "").strip()
+    if argument and " " not in text:
+        text = text + " " + str(argument)
+    return _handle_advanced_v2(agent, text)
