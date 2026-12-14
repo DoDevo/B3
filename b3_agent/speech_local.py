@@ -491,3 +491,23 @@ TOOL_SPECS = [
          "path": {"type": "string"}, "fmt": {"type": "string"}},
          "required": ["path", "fmt"]}},
 ]
+
+
+# --- Lane 7 parity: Hermes canonical local TTS/STT names (original B3 code) ---
+text_to_speech_local = synthesize_local
+speech_to_text_local = transcribe_local
+local_voice_status = local_speech_status
+
+def local_voice_capabilities(config=None):
+    """Summarise which local voice pieces are configured (Hermes voice status)."""
+    status = local_speech_status(config)
+    if not isinstance(status, dict):
+        return {"ok": False, "unavailable": True, "error": "local speech status unavailable"}
+    return {"ok": True, "tts": bool(status.get("tts") or status.get("piper") or status.get("synthesize")), "stt": bool(status.get("stt") or status.get("whisper") or status.get("transcribe")), "wake_word": bool(status.get("wake_word") or status.get("wake")), "status": status}
+
+# Capability summary using local_speech_status's actual keys.
+def local_voice_capabilities(config=None):
+    status = local_speech_status(config)
+    if not isinstance(status, dict):
+        return {"ok": False, "unavailable": True, "error": "local speech status unavailable"}
+    return {"ok": True, "tts": bool(status.get("piper_cmd") and status.get("piper_model_configured")), "stt": bool(status.get("whisper_cmd") and status.get("whisper_model_configured")), "wake_word": bool(status.get("wake_cmd_configured") or status.get("wake_phrases")), "convert": bool(status.get("ffmpeg_cmd")), "status": status}
