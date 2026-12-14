@@ -434,7 +434,7 @@ class Prompt:
         self.commands = commands
         self.history = history if history is not None else []
         self.color = supports_color(sys.stdout) if color is None else bool(color)
-        self.unicode = supports_unicode(sys.stdout)
+        self.unicode = self.color and supports_unicode(sys.stdout)
 
     # -- public -----------------------------------------------------------
     def read_line(self, label: str = "❯ ") -> str:
