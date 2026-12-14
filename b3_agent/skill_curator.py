@@ -1208,3 +1208,189 @@ def merge_skills(keep, drop, data_dir=None, approved=False,
     _ledger(root, "curator.merge", skill=keep,
             details={"merged_from": drop})
     return {"keep": keep, "archived": drop}
+
+
+# --- Hermes-parity curator config, provenance, dry-run and umbrella skills ---
+CURATOR_DEFAULTS = {"enabled": True, "interval_hours": 168, "min_idle_hours": 2,
+                    "stale_after_days": 30, "archive_after_days": 90,
+                    "consolidate": True, "backup_enabled": True, "backup_keep": 5,
+                    "prune_builtins": False}
+
+
+def curator_config(config=None):
+    section = {}
+    if isinstance(config, dict):
+        section = config.get("curator") or {}
+        if not isinstance(section, dict):
+            section = {}
+    merged = dict(CURATOR_DEFAULTS)
+    for key in CURATOR_DEFAULTS:
+        if key in section:
+            merged[key] = section[key]
+    return merged
+
+
+def curator_status(data_dir=None, config=None, now=None):
+    root = _root(data_dir)
+    state = _state(root)
+    cfg = curator_config(config)
+    last = state.get("last_run_at")
+    moment = now or time.time()
+    next_due = (float(last) + cfg["interval_hours"] * 3600) if last else moment
+    return {"enabled": bool(cfg["enabled"]), "paused": bool(state.get("paused")),
+            "last_run_at": last, "next_due_at": next_due, "due": moment >= next_due,
+            "config": cfg, "last_summary": state.get("last_summary")}
+
+
+def set_curator_paused(paused=True, data_dir=None):
+    root = _root(data_dir)
+    state = _state(root)
+    state["paused"] = bool(paused)
+    _save_state(root, state)
+    _ledger(root, "curator.pause" if paused else "curator.resume")
+    return {"paused": bool(paused)}
+
+
+def curator_due(data_dir=None, config=None, idle_hours=None, now=None):
+    status = curator_status(data_dir=data_dir, config=config, now=now)
+    if not status["enabled"] or status["paused"] or not status["due"]:
+        return False
+    if idle_hours is not None and idle_hours < status["config"]["min_idle_hours"]:
+        return False
+    return True
+
+
+def record_curator_run(summary, data_dir=None, now=None):
+    root = _root(data_dir)
+    state = _state(root)
+    state["last_run_at"] = now or time.time()
+    state["last_summary"] = summary
+    _save_state(root, state)
+    return curator_status(data_dir=data_dir, now=now)
+
+
+def mark_skill_provenance(name, created_by="agent", data_dir=None):
+    _check_name(name)
+    root = _root(data_dir)
+    state = _state(root)
+    record = _skill_record(state, name)
+    record["created_by"] = created_by
+    record.setdefault("first_seen_at", time.time())
+    _save_state(root, state)
+    return record
+
+
+def adopt_skill(name, data_dir=None):
+    """Opt an existing user skill into curator management."""
+    return mark_skill_provenance(name, created_by="adopted", data_dir=data_dir)
+
+
+def curator_eligible(name, record=None, trust="", pinned=False, config=None):
+    cfg = curator_config(config)
+    if pinned:
+        return False, "pinned"
+    if trust == "builtin" and not cfg["prune_builtins"]:
+        return False, "builtin"
+    if trust in ("official", "trusted", "community"):
+        return False, "hub-installed skills are not curated"
+    created_by = (record or {}).get("created_by", "")
+    if created_by not in ("agent", "adopted"):
+        return False, "only agent-created or adopted skills are curated"
+    return True, "eligible"
+
+
+def seed_first_seen(data_dir=None, now=None):
+    root = _root(data_dir)
+    state = _state(root)
+    moment = now or time.time()
+    seeded = []
+    for row in skillhub.list_installed(data_dir=data_dir):
+        record = _skill_record(state, row["name"])
+        if not record.get("first_seen_at"):
+            record["first_seen_at"] = moment
+            seeded.append(row["name"])
+    _save_state(root, state)
+    return seeded
+
+
+def dry_run_curator(data_dir=None, config=None, now=None, write_report=False):
+    cfg = curator_config(config)
+    report = lifecycle_report(data_dir=data_dir,
+                              stale_days=cfg["stale_after_days"],
+                              archive_days=cfg["archive_after_days"], now=now)
+    plan = {"dry_run": True, "config": cfg, "report": report,
+            "status": curator_status(data_dir=data_dir, config=config, now=now)}
+    if write_report:
+        folder = _root(data_dir).parent / "logs" / "curator"
+        folder.mkdir(parents=True, exist_ok=True)
+        stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime(now or time.time()))
+        target = folder / (stamp + "-dry-run.json")
+        target.write_text(json.dumps(plan, indent=2, default=str), encoding="utf-8")
+        plan["report_path"] = str(target)
+    return plan
+
+
+def consolidate_umbrella(umbrella, members, data_dir=None, description="",
+                         approved=False, approve_fn=None):
+    """Create an umbrella skill absorbing member skills, then archive members."""
+    _check_name(umbrella)
+    members = [m for m in members if m != umbrella]
+    for member in members:
+        _check_name(member)
+    if not members:
+        raise CuratorError("umbrella consolidation needs at least one member skill")
+    _require_approval("Consolidate %s into umbrella skill %r?" % (", ".join(members), umbrella),
+                      approved, approve_fn)
+    root = _root(data_dir)
+    folder = root / umbrella
+    folder.mkdir(parents=True, exist_ok=True)
+    sections = []
+    for member in members:
+        detail = skillhub.inspect_skill(member, data_dir=data_dir)
+        snapshot_skill(member, data_dir=data_dir)
+        sections.append("## " + member + "\n\n" + str(detail.get("body") or "").strip())
+        member_dir = root / member
+        for support in ("references", "templates", "scripts", "assets"):
+            source = member_dir / support
+            if source.is_dir():
+                dest = folder / support / member
+                if dest.exists():
+                    shutil.rmtree(dest)
+                shutil.copytree(source, dest)
+    text = ("---\nname: " + umbrella + "\ndescription: " +
+            json.dumps(description or ("Umbrella skill covering " + ", ".join(members))) +
+            "\n---\n\n# " + umbrella + "\n\n" + "\n\n".join(sections) + "\n")
+    (folder / "SKILL.md").write_text(text, encoding="utf-8")
+    state = _state(root)
+    _skill_record(state, umbrella)["created_by"] = "agent"
+    for member in members:
+        _move_skill(root, member, ".archive")
+        _skill_record(state, member)["state"] = "archived"
+        _skill_record(state, member)["absorbed_into"] = umbrella
+    _save_state(root, state)
+    _ledger(root, "curator.umbrella", skill=umbrella, details={"members": members})
+    return {"umbrella": umbrella, "archived": members, "path": str(folder)}
+
+
+def prune_curator_backups(backup_dir, keep=5):
+    folder = Path(backup_dir)
+    if not folder.is_dir():
+        return []
+    items = sorted((p for p in folder.iterdir() if p.is_dir() or p.suffix == ".zip"),
+                   key=lambda p: p.stat().st_mtime, reverse=True)
+    removed = []
+    for item in items[max(0, int(keep)):]:
+        if item.is_dir():
+            shutil.rmtree(item, ignore_errors=True)
+        else:
+            item.unlink(missing_ok=True)
+        removed.append(item.name)
+    return removed
+
+
+__all__ += ["marketplace_search", "marketplace_catalog", "backup_skills", "restore_backup",
+            "find_duplicate_skills", "snapshot_skill", "list_snapshots", "rollback_skill",
+            "merge_skills", "curator_config", "curator_status", "set_curator_paused",
+            "curator_due", "record_curator_run", "mark_skill_provenance", "adopt_skill",
+            "curator_eligible", "seed_first_seen", "dry_run_curator",
+            "consolidate_umbrella", "prune_curator_backups"]
