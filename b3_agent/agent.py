@@ -7,7 +7,7 @@ recall facts, and load skills, all inside the same terminal.
 
 from __future__ import annotations
 
-import json
+import json, sys
 from datetime import datetime
 from pathlib import Path
 
@@ -643,10 +643,10 @@ class Agent:
             command = parts[0].lower()
             argument = parts[1].strip() if len(parts) > 1 else ""
             try:
-                from .advanced import handle_advanced
+                from .advanced import ADVANCED_COMMANDS, handle_advanced
                 advanced_result = handle_advanced(self, command, argument)
             except Exception:
-                advanced_result = None
+                advanced_result = (command + " failed: " + str(sys.exc_info()[1])) if command in locals().get("ADVANCED_COMMANDS", {}) else None
             if advanced_result is not None:
                 return advanced_result
             if command == "/help":
