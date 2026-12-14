@@ -29,7 +29,7 @@ from pathlib import Path
 from .platform_detect import data_dir
 
 TARGET_LIMITS = {"memory": 2200, "user": 1375}
-_TARGET_ALIASES = {"profile": "user", "user_profile": "user", "notes": "memory"}
+_TARGET_ALIASES = {"profile": "user", "user_profile": "user", "user-profile": "user", "user profile": "user", "me": "user", "about me": "user", "notes": "memory", "note": "memory", "agent": "memory", "agent notes": "memory", "memories": "memory"}
 _INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\ufeff]")
 _UNSAFE = [
     re.compile(p, re.I) for p in (
@@ -50,7 +50,7 @@ def default_memory_path():
 
 
 def normalize_target(target):
-    key = str(target or "memory").strip().lower()
+    key = " ".join(str(target or "memory").strip().lower().replace("_", " ").replace("-", " ").split())
     key = _TARGET_ALIASES.get(key, key)
     if key not in TARGET_LIMITS:
         raise ValueError(f"unknown memory target {target!r}; use 'memory' or 'user'")
@@ -439,3 +439,255 @@ def _memory_context_text(self, query="", limit=10):
 
 MemoryStore.forget = _memory_forget
 MemoryStore.context_text = _memory_context_text
+
+
+# --- Easier /memory + approval-gated self-improvement proposals ---------
+# Bug fixes below override the tail helpers: an empty forget key used to
+# match every entry ("" is in every text) and deletions were not saved;
+# list(limit=0) and negative limits returned everything via [-0:];
+# context_text crashed on non-numeric limits.
+
+def _safe_limit(limit, default=10, maximum=500):
+    """Coerce a user-supplied limit; never raise, never go negative."""
+    if limit is None or isinstance(limit, bool):
+        return default
+    try:
+        value = int(limit)
+    except (TypeError, ValueError):
+        return default
+    return max(0, min(value, maximum))
+
+
+def _slice_tail(rows, limit, default=10, maximum=500):
+    value = _safe_limit(limit, default, maximum)
+    return list(rows)[-value:] if value else []
+
+
+def _memory_forget_safe(self, key):
+    wanted = str(key or "").strip()
+    if not wanted:
+        return False
+    before = list(self.entries)
+    self.entries = [e for e in self.entries
+                    if str(getattr(e, "id", "")) != wanted
+                    and wanted.lower() not in str(getattr(e, "text", "")).lower()]
+    if len(self.entries) == len(before):
+        return False
+    try:
+        self._save()
+    except BaseException:
+        self.entries = before
+        raise
+    return True
+
+
+def _memory_clear_safe(self, target=None):
+    wanted = normalize_target(target) if target else None
+    before = list(self.entries)
+    removed = [e for e in self.entries if wanted is None or e.target == wanted]
+    if not removed:
+        return 0
+    gone = {id(e) for e in removed}
+    self.entries = [e for e in self.entries if id(e) not in gone]
+    try:
+        self._save()
+    except BaseException:
+        self.entries = before
+        raise
+    return len(removed)
+
+
+def _memory_context_text_safe(self, query="", limit=10):
+    value = _safe_limit(limit, 10)
+    if value == 0:
+        return ""
+    if str(query or "").strip():
+        rows = self.search(query, limit=value)
+    else:
+        rows = list(self.entries)[-value:]
+    if not rows:
+        return self.format_for_prompt()
+    return "\n".join(e.text for e in rows if not scan_memory_text(e.text))
+
+
+MemoryStore.forget = _memory_forget_safe
+MemoryStore.clear = _memory_clear_safe
+MemoryStore.context_text = _memory_context_text_safe
+MemoryStore.list = lambda self, limit=None, target=None: (
+    [e for e in self.entries if not target or e.target == normalize_target(target)]
+    if limit is None else _slice_tail(
+        [e for e in self.entries if not target or e.target == normalize_target(target)],
+        limit, 20))
+
+MEMORY_HELP = """Memory commands (aliases in brackets):
+  /memory                     list recent entries
+  /memory list [N] [user|memory]
+  /memory search <words>      [find, recall]
+  /memory add <text>          [remember, note]  prefix user: for profile facts
+  /memory forget <id|words>   [delete, remove]  empty forget deletes nothing
+  /memory stats               [usage]
+  /memory export [user|memory]
+  /memory clear [user|memory] asks for confirmation first
+  /memory improve             show self-improvement proposals (approval-gated)
+  /memory help                this text"""
+
+_MEMORY_VERBS = {
+    "help": "help", "?": "help", "list": "list", "show": "list",
+    "recent": "list", "search": "search", "find": "search",
+    "recall": "search", "add": "add", "remember": "add", "note": "add",
+    "save": "add", "forget": "forget", "delete": "forget",
+    "remove": "forget", "stats": "stats", "usage": "stats",
+    "export": "export", "clear": "clear", "improve": "improve",
+    "propose": "improve", "proposals": "improve",
+}
+
+
+def parse_memory_command(text):
+    """Parse a /memory command into a dict; never raises on bad input.
+
+    Returns action/text/query/target/limit/needs_confirmation/error/
+    suggestions so any UI layer can render friendly feedback instead of
+    guessing. Destructive or self-improving actions only *describe* what
+    would happen; applying them stays approval-gated by the caller.
+    """
+    result = {"action": "list", "text": "", "query": "", "target": None,
+              "limit": None, "needs_confirmation": False, "error": None,
+              "suggestions": []}
+    raw = str(text or "").strip()
+    if raw.lower().startswith("/memory"):
+        raw = raw[len("/memory"):].strip()
+    if not raw:
+        return result
+    head, _, rest = raw.partition(" ")
+    verb = head.strip().lower().rstrip(":")
+    rest = rest.strip()
+    if verb not in _MEMORY_VERBS:
+        # Bare text is most often a search; a near-verb gets a suggestion.
+        near = sorted({v for v in _MEMORY_VERBS
+                       if v.startswith(verb[:2]) or verb.startswith(v)})
+        if near and len(verb) <= 12 and " " not in raw:
+            result.update(action="unknown", error=f"Unknown memory command: {verb}",
+                          suggestions=[f"/memory {v}" for v in near[:3]])
+            return result
+        result.update(action="search", query=raw)
+        return result
+    action = _MEMORY_VERBS[verb]
+    result["action"] = action
+    # Optional target prefix: "add user: likes tea" / "list me".
+    lowered = rest.lower()
+    for alias in ("user", "me", "profile", "memory", "notes", "agent"):
+        if lowered == alias or lowered.startswith(alias + ":") or (action in ("list", "export", "clear") and lowered.startswith(alias + " ")):
+            if action in ("add", "list", "export", "clear", "search"):
+                result["target"] = normalize_target(alias)
+                rest = rest[len(alias):].lstrip(": ").strip()
+            break
+    if action == "list" and rest.isdigit():
+        result["limit"] = _safe_limit(rest, 20)
+        rest = ""
+    if action in ("add", "forget"):
+        result["text"] = rest
+        if not rest:
+            result["error"] = ("Nothing to remember yet: /memory add <text>"
+                               if action == "add" else
+                               "Nothing forgotten: give an id or words, e.g. /memory forget tea")
+    elif action == "search":
+        result["query"] = rest
+        if not rest:
+            result["error"] = "Search for what? e.g. /memory search tea"
+    elif action == "clear":
+        result["needs_confirmation"] = True
+    elif action == "improve":
+        result["needs_confirmation"] = True
+    return result
+
+
+def _entry_field(entry, name, default=""):
+    if isinstance(entry, dict):
+        return entry.get(name, default)
+    return getattr(entry, name, default)
+
+
+def propose_memory_improvements(store_or_entries, max_proposals=20):
+    """Advanced self-improvement proposals; read-only and approval-gated.
+
+    Finds exact duplicates, near-duplicates, empty/unsafe entries and
+    overlong entries that would read better split. Nothing is changed:
+    every proposal has requires_approval=True and status='pending'.
+    """
+    entries = list(getattr(store_or_entries, "entries", store_or_entries) or [])
+    proposals = []
+
+    def add(kind, reason, ids, auto=False, **extra):
+        if len(proposals) < max(0, int(max_proposals or 0)):
+            proposals.append({"id": f"mem-{len(proposals) + 1}", "kind": kind,
+                              "reason": reason, "entry_ids": list(ids),
+                              "requires_approval": True, "status": "pending",
+                              "auto_applicable": auto, **extra})
+
+    groups = {}
+    for entry in entries:
+        key = (str(_entry_field(entry, "target", "memory")),
+               " ".join(str(_entry_field(entry, "text")).lower().split()))
+        groups.setdefault(key, []).append(entry)
+    for (target, text), group in groups.items():
+        if not text:
+            add("remove_empty", "Empty memory entries waste prompt space.",
+                [_entry_field(e, "id") for e in group], auto=True)
+        elif len(group) > 1:
+            add("remove_duplicates",
+                f"{len(group)} identical {target} entries; keep the first.",
+                [_entry_field(e, "id") for e in group], auto=True,
+                keep_id=_entry_field(group[0], "id"))
+    token_sets = [(e, set(re.findall(r"[a-z0-9]+",
+                    str(_entry_field(e, "text")).lower()))) for e in entries]
+    for i, (left, ltokens) in enumerate(token_sets):
+        for right, rtokens in token_sets[i + 1:]:
+            if not ltokens or not rtokens or ltokens == rtokens:
+                continue
+            overlap = len(ltokens & rtokens) / len(ltokens | rtokens)
+            if overlap >= 0.85:
+                add("merge_review",
+                    f"Near-duplicate entries ({overlap:.0%} word overlap); "
+                    "merge manually so no detail is lost.",
+                    [_entry_field(left, "id"), _entry_field(right, "id")])
+    for entry in entries:
+        text = str(_entry_field(entry, "text"))
+        if scan_memory_text(text):
+            add("review_unsafe", "Entry matches the unsafe-memory scan; "
+                "review before it reaches a prompt.", [_entry_field(entry, "id")])
+        elif len(text) > 280:
+            add("split_review", f"Entry is {len(text)} chars; shorter "
+                "single-fact entries recall more precisely.",
+                [_entry_field(entry, "id")])
+    return proposals
+
+
+def apply_memory_proposal(store, proposal, approved=False):
+    """Apply one proposal only after explicit approval.
+
+    Without approved=True this is a no-op. Even approved, only exact-
+    duplicate/empty removal is automatic; merges, splits and unsafe
+    reviews return for manual editing.
+    """
+    proposal = dict(proposal or {})
+    if not approved:
+        return {"applied": False, "status": "pending",
+                "reason": "Approval required; proposal left unchanged."}
+    kind = proposal.get("kind")
+    if kind not in ("remove_duplicates", "remove_empty"):
+        return {"applied": False, "status": "approved_manual_review",
+                "reason": f"{kind or 'proposal'} needs manual editing; nothing changed."}
+    remove_ids = {str(i) for i in proposal.get("entry_ids") or []}
+    remove_ids.discard(str(proposal.get("keep_id")))
+    before = list(store.entries)
+    store.entries = [e for e in store.entries
+                     if str(_entry_field(e, "id")) not in remove_ids]
+    removed = len(before) - len(store.entries)
+    if removed:
+        try:
+            store._save()
+        except BaseException:
+            store.entries = before
+            raise
+    return {"applied": bool(removed), "status": "applied" if removed else "no_change",
+            "removed": removed}
