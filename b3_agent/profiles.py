@@ -447,7 +447,7 @@ def _delete(self, name):
     return _orig_delete(self, name)
 
 
-def _describe(self, name):
+def _describe(self, name=None):
     info = _orig_describe(self, name)
     config = dict(info.get("config") or {})
     if "base_url" in config:
