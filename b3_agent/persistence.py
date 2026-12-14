@@ -589,7 +589,11 @@ class StateDB:
         except (TypeError, ValueError):
             return row[0]
 
-    def delete_kv(self, key):
+    def kv_set(self, key, value):
+            return self.set_kv(key, value)
+        def kv_get(self, key, default=None):
+            return self.get_kv(key, default)
+        def delete_kv(self, key):
         with self.conn:
             cursor = self.conn.execute("DELETE FROM kv WHERE key=?", (str(key),))
         return True if cursor.rowcount else (_ for _ in ()).throw(KeyError(key))
