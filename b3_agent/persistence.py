@@ -297,7 +297,7 @@ class StateDB:
     def prune_sessions(self, older_than_days=90, keep=0, dry_run=False):
         cutoff = time.time() - max(0, float(older_than_days)) * 86400
         rows = self.conn.execute(
-            "SELECT id FROM sessions WHERE updated_at<? AND pinned=0 "
+            "SELECT id FROM sessions WHERE updated_at<=? AND pinned=0 "
             "ORDER BY updated_at DESC", (cutoff,)).fetchall()
         doomed = [row[0] for row in rows[max(0, int(keep)):]]
         if dry_run:
@@ -607,7 +607,7 @@ class StateDB:
         rows = self.conn.execute("SELECT * FROM session_rules WHERE enabled=1 AND (session_id IS NULL OR session_id=?) ORDER BY priority DESC,name", (session_id,)).fetchall()
         chosen = {}
         for row in rows:
-            rule = dict(row)
+            rule = dict(row, rule=row["body"])
             current = chosen.get(rule["name"])
             if current is None or (rule.get("session_id") and not current.get("session_id")):
                 chosen[rule["name"]] = rule
@@ -617,7 +617,7 @@ class StateDB:
         rows = self.conn.execute(
             "SELECT * FROM session_rules WHERE session_id IS NULL OR session_id=? "
             "ORDER BY priority DESC, id", (str(session_id) if session_id else "",))
-        return [dict(row) for row in rows
+        return [dict(row, rule=row["body"]) for row in rows
                 if include_disabled or row["enabled"]]
 
     def delete_rule(self, name, session_id=None):
