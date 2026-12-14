@@ -431,7 +431,7 @@ def _ping(self):
     request = urllib.request.Request(self.config.models_url, headers=self._headers())
     with self._open(request, deadline=deadline, timeout_cap=15) as response:
         data = json.loads(_read_bounded(response, 1048576, deadline).decode("utf-8", "replace"))
-    return [item.get("id", "?") for item in data.get("data", [])]
+    return f"Connected. {len(data.get('data', [])) if isinstance(data, dict) else 0} models available."
 
 
 APIClient.ping = _ping
