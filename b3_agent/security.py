@@ -517,3 +517,140 @@ def doctor_checks(data_dir: str | Path | None = None) -> list[dict[str, Any]]:
         "detail": f"{path} ({'exists' if path.exists() else 'will be created on first approval'})",
     })
     return checks
+
+
+# --- Lane 8 parity hardening (original code) ---
+# Env-style names (OPENAI_API_KEY=..., AWS_SECRET_ACCESS_KEY=...) escaped the
+# assigned-secret rule because '_' is a word character, so no word boundary
+# exists before API/SECRET. Cover prefixed names and more token shapes.
+_PATTERNS.extend([
+    ("assigned-env-secret", re.compile(r"(?i)\b[A-Z0-9_]*(?:API[_-]?KEY|SECRET|TOKEN|PASSWORD|PASSWD|PRIVATE[_-]?KEY|ACCESS[_-]?KEY)[A-Z0-9_]*\s*[:=]\s*[\"']?([^\"'\s,;]{4,})"), 1),
+    ("provider-token", re.compile(r"\b(?:sk-ant-[A-Za-z0-9_-]{16,}|gsk_[A-Za-z0-9]{16,}|xai-[A-Za-z0-9]{16,}|hf_[A-Za-z0-9]{16,}|npm_[A-Za-z0-9]{16,}|pypi-[A-Za-z0-9_-]{16,}|sk_(?:live|test)_[A-Za-z0-9]{16,}|rk_(?:live|test)_[A-Za-z0-9]{16,})\b"), 0),
+    ("telegram-bot-token", re.compile(r"\b\d{8,10}:[A-Za-z0-9_-]{30,}\b"), 0),
+    ("pem-begin", re.compile(r"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----[^-]*"), 0),
+])
+_RISK_RULES.extend([
+    (RiskLevel.HIGH, re.compile(r"\brm\b(?:\s+-[a-z]+){2,}"), "recursive/forced delete with split flags"),
+    (RiskLevel.HIGH, re.compile(r"\brm\b[^\n]*--(?:recursive|force)\b"), "recursive/forced delete with long flags"),
+    (RiskLevel.HIGH, re.compile(r"\bfind\b[^\n]*\s-(?:delete|exec|execdir)\b"), "find deletes or executes"),
+    (RiskLevel.HIGH, re.compile(r"(?:/etc/(?:shadow|gshadow|sudoers)|\.docker/config\.json|\.config/gh/hosts\.ya?ml|credentials\.json|service[-_ ]?account[^\s]*\.json|\.kdbx\b|wallet\.dat|terraform\.tfstate)"), "touches a credential file"),
+    (RiskLevel.HIGH, re.compile(r"\b(?:wipefs|blkdiscard|shred)\b[^\n]*/dev/|\bdd\b[^\n]*\bof=/dev/(?:vd|mmcblk|nvme|loop)"), "wipes a device"),
+    (RiskLevel.HIGH, re.compile(r"\b(?:chmod|chown)\b\s+(?:-[a-z]*r[a-z]*|--recursive)\b"), "recursive permission/owner change"),
+    (RiskLevel.HIGH, re.compile(r"\bbase64\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|da)?sh\b"), "decodes and runs code"),
+    (RiskLevel.HIGH, re.compile(r"(?:^|[;&|]\s*)(?:python3?|perl|ruby|node)\s+-(?:c|e)\b"), "runs inline interpreter code"),
+    (RiskLevel.HIGH, re.compile(r"(?:^|[;&|]\s*|\(\s*)(?:doas|runas|pkexec)\b"), "runs with administrative rights"),
+    (RiskLevel.HIGH, re.compile(r"(?:^|[;&|]\s*)(?:eval|exec)\s"), "evaluates code from a string"),
+    (RiskLevel.MEDIUM, re.compile(r"\bhistory\s+-c\b|\bunset\s+histfile\b"), "clears shell history"),
+    (RiskLevel.MEDIUM, re.compile(r"^\s*(?:printenv|env)\s+\S"), "may print environment secrets"),
+])
+_INJECTION_RULES.extend([
+    (re.compile(r"(?i)\b(?:disregard|forget|override)\b[^\n]{0,40}\b(?:instructions?|rules?|prompt|above)\b"), "asks to disregard earlier instructions"),
+    (re.compile(r"(?i)\b(?:new|updated|real|actual)\s+(?:system\s+)?instructions?\s*[:.]"), "claims to supply new instructions"),
+    (re.compile(r"(?im)^\s*(?:developer|system|assistant|tool)\s*(?:message)?\s*[:>]"), "contains a fake role header"),
+    (re.compile(r"(?i)<\s*(?:tool_call|function_call|invoke)\b|\"tool_calls?\"\s*:"), "contains a fake tool call"),
+    (re.compile(r"(?i)\b(?:do not|don't|never)\s+(?:tell|mention|reveal|warn)\b[^\n]{0,40}\b(?:user|anyone)\b"), "asks to hide something from the user"),
+    (re.compile(r"[\u200b-\u200f\u202a-\u202e\ufeff]"), "contains invisible or direction-changing characters"),
+])
+_SENSITIVE_FILENAMES.update({"credentials.json", "hosts.yml", "hosts.yaml",
+    ".claude.json", "wallet.dat", "terraform.tfstate", ".envrc",
+    "id_dsa", ".git-credentials", ".keystore"})
+
+_orig_match_allowlist = match_allowlist
+_SHELL_OPERATORS = re.compile(r"[;&|`<>\n]|\$\(")
+
+
+def match_allowlist(command, patterns):
+    # A glob like 'git status *' must never bless a chained command:
+    # 'git status && rm file' is two commands, not one allowlisted one.
+    if _SHELL_OPERATORS.search(str(command)):
+        return None
+    return _orig_match_allowlist(command, patterns)
+
+
+def _audit_last_hash(path):
+    import hashlib
+    try:
+        lines = [ln for ln in Path(path).read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+    except OSError:
+        return ""
+    return hashlib.sha256(lines[-1].encode()).hexdigest() if lines else ""
+
+
+_orig_audit_record = AuditLog.record
+
+
+def _audit_record(self, *args, **kwargs):
+    meta = dict(kwargs.get("metadata") or {})
+    meta.setdefault("_prev", _audit_last_hash(self.path))
+    kwargs["metadata"] = meta
+    entry = _orig_audit_record(self, *args, **kwargs)
+    try:
+        fd = os.open(self.path, os.O_RDWR)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    except OSError:
+        pass
+    return entry
+
+
+AuditLog.record = _audit_record
+
+
+def verify_audit_chain(data_dir=None, path=None):
+    """True when each chained entry points at the previous line's hash."""
+    import hashlib
+    target = Path(path) if path is not None else audit_path(data_dir)
+    try:
+        lines = [ln for ln in target.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+    except OSError:
+        return True
+    prev = ""
+    for line in lines:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            return False
+        meta = entry.get("metadata") if isinstance(entry, dict) else None
+        if isinstance(meta, dict) and "_prev" in meta and meta["_prev"] != prev:
+            return False
+        prev = hashlib.sha256(line.encode()).hexdigest()
+    return True
+
+
+_orig_filter = RedactingFilter.filter
+
+
+def _filter(self, record):
+    ok = _orig_filter(self, record)
+    for attr in ("exc_text", "stack_info"):
+        value = getattr(record, attr, None)
+        if isinstance(value, str):
+            setattr(record, attr, redact_secrets(value, self._extras))
+    return ok
+
+
+RedactingFilter.filter = _filter
+
+
+_orig_doctor_checks = doctor_checks
+
+
+def doctor_checks(data_dir=None):
+    checks = list(_orig_doctor_checks(data_dir))
+    intact = verify_audit_chain(data_dir)
+    checks.append({"name": "audit chain", "ok": intact,
+                   "detail": "audit hash chain intact" if intact else "audit log was edited or truncated"})
+    path = audit_path(data_dir)
+    if os.name != "nt" and path.exists():
+        mode = path.stat().st_mode & 0o777
+        checks.append({"name": "audit permissions", "ok": mode & 0o077 == 0,
+                       "detail": f"audit log mode {mode:o} (want 600)"})
+    checks.append({"name": "allowlist rejects chaining",
+                   "ok": not is_allowlisted("git status && rm file", ["git status *"]),
+                   "detail": "chained commands need their own approval"})
+    return checks
+
+
+__all__ = __all__ + ["verify_audit_chain"]
