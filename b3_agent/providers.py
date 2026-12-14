@@ -109,7 +109,7 @@ _CATALOGUE = [
     _p("nous", "Nous Portal", "https://inference-api.nousresearch.com/v1", "",
        "api_key", "https://portal.nousresearch.com", "NOUS_API_KEY",
        "Log in at the Nous Portal, add credits, create or copy your own Nous "
-       "API key there, then paste it into B3 (hidden input). B3 never sees "
+       "API key there, then paste it into B3 (hidden input). Browser " "authentication only with an official B3 client id " "(B3_NOUS_CLIENT_ID); Nous has no general third-party OAuth. " "B3 never sees "
        "your portal password.", aliases=("nous-portal", "portal", "nousresearch")),
     _p("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openrouter/free",
        "api_key", "https://openrouter.ai/keys", "OPENROUTER_API_KEY",
@@ -165,7 +165,7 @@ _CATALOGUE = [
        base_env=("KIMI_BASE_URL",)),
     _p("minimax", "MiniMax", "https://api.minimax.io/v1", "", "api_key",
        "https://platform.minimax.io", "MINIMAX_API_KEY",
-       "OpenAI-compatible endpoint; set MINIMAX_BASE_URL for the CN endpoint.",
+       "Browser authentication only with an official B3 client id " "(B3_MINIMAX_CLIENT_ID); otherwise your own API key from " "platform.minimax.io (trial/Coding Plan claimed there by you). " "CN endpoint: https://api.minimaxi.com/v1.",
        extra_env=("MINIMAX_CN_API_KEY",), base_env=("MINIMAX_BASE_URL",)),
     _p("zai", "Z.AI (GLM)", "https://api.z.ai/api/paas/v4", "", "api_key",
        "https://z.ai/manage-apikey/apikey-list", "GLM_API_KEY", "",
