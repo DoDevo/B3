@@ -265,3 +265,42 @@ class TelegramAdapterTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Lane4GatewayTests(unittest.TestCase):
+    def setUp(self):
+        import tempfile
+        self._tmp = tempfile.TemporaryDirectory()
+        self._old = os.environ.get('B3_HOME')
+        os.environ['B3_HOME'] = self._tmp.name
+    def tearDown(self):
+        if self._old is None:
+            os.environ.pop('B3_HOME', None)
+        else:
+            os.environ['B3_HOME'] = self._old
+        self._tmp.cleanup()
+    def test_pairing_flow_and_reuse(self):
+        from b3_agent.gateway import PairingStore
+        store = PairingStore()
+        code = store.request('telegram', 42, 42)
+        self.assertEqual(len(code), 8)
+        self.assertEqual(store.request('telegram', 42, 42), code)
+        self.assertFalse(store.is_approved('telegram', 42))
+        self.assertIsNotNone(store.approve(code.lower()))
+        self.assertTrue(store.is_approved('telegram', 42))
+        store.revoke('telegram', 42)
+        self.assertFalse(store.is_approved('telegram', 42))
+    def test_silence_home_platforms_webhook(self):
+        import hashlib, hmac
+        from b3_agent.gateway import (PLATFORMS, home_channel, is_silent,
+            normalize_webhook, set_home_channel, verify_webhook_signature)
+        self.assertTrue(is_silent('[SILENT]'))
+        self.assertTrue(is_silent('NO_REPLY\nextra'))
+        self.assertFalse(is_silent('hello'))
+        set_home_channel('telegram', 99)
+        self.assertEqual(home_channel('telegram')['chat_id'], '99')
+        self.assertIn('discord', PLATFORMS)
+        self.assertEqual(normalize_webhook({'content': 'hi', 'channel_id': 5})['text'], 'hi')
+        sig = hmac.new(b's', b'body', hashlib.sha256).hexdigest()
+        self.assertTrue(verify_webhook_signature(b'body', 'sha256=' + sig, 's'))
+        self.assertFalse(verify_webhook_signature(b'body', sig, ''))
