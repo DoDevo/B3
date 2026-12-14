@@ -585,14 +585,14 @@ __all__ = [
 # Hermes hermes_cli/auth_device_flow.py parity (renamed for B3; see
 # NOTICE.md): shared device-code polling with pending/slow_down/expired
 # handling. No Hermes client id or secret is used; callers pass their own.
-def device_code_flow(device_url, token_url, client_id, *, scope="", opener=None, print_fn=print, show=None, sleep=time.sleep, timeout=None):
+def device_code_flow(device_url, token_url, client_id, *, scope="", opener=None, print_fn=print, show=None, open_browser=False, sleep=time.sleep, timeout=None):
     post = opener or (lambda url, data: _post_form(url, data))
     payload = post(device_url, {"client_id": client_id, **({"scope": scope} if scope else {})})
     if not isinstance(payload, dict) or not payload.get("device_code"):
         raise AuthError("Device authorization failed: " + str((payload or {}).get("error") or payload))
     verify = payload.get("verification_uri_complete") or payload.get("verification_uri") or payload.get("verification_url") or ""
     user_code = str(payload.get("user_code") or "")
-    (show or print_fn)("Open " + str(verify) + (" and enter code " + user_code if user_code else "") + " to approve sign-in.")
+    (webbrowser.open(verification_url) if open_browser else None); (show or print_fn)("Open " + str(verify) + (" and enter code " + user_code if user_code else "") + " to approve sign-in.")
     interval = max(0.0, float(payload.get("interval") or 5))
     deadline = time.time() + float(timeout or payload.get("expires_in") or 900)
     while True:
