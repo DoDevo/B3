@@ -847,3 +847,207 @@ def handle_server_request(request, sampling=None, elicitation=None,
         return {"jsonrpc": "2.0", "id": req_id, "result": {"action": action}}
     return _handle_server_request_form(request, sampling=sampling,
                                        elicitation=elicitation, roots=roots)
+
+
+# --- Hermes-parity OAuth discovery, mTLS, identity and resumability (original) ---
+import base64 as _base64
+import os as _os2
+import re as _re5
+import ssl as _ssl
+from pathlib import Path as _Path2
+from urllib.parse import urlsplit as _urlsplit2, urlunsplit as _urlunsplit2
+
+
+def protected_resource_metadata_urls(server_url):
+    parts = _urlsplit2(server_url)
+    base = parts.scheme + "://" + parts.netloc
+    urls = []
+    if parts.path and parts.path != "/":
+        urls.append(base + "/.well-known/oauth-protected-resource" + parts.path)
+    urls.append(base + "/.well-known/oauth-protected-resource")
+    return urls
+
+
+def authorization_server_metadata_urls(issuer):
+    parts = _urlsplit2(issuer)
+    base = parts.scheme + "://" + parts.netloc
+    path = parts.path.rstrip("/")
+    urls = [base + "/.well-known/oauth-authorization-server" + path,
+            base + "/.well-known/openid-configuration" + path]
+    if path:
+        urls.append(issuer.rstrip("/") + "/.well-known/openid-configuration")
+    return urls
+
+
+def parse_www_authenticate_full(header):
+    result = {}
+    text = str(header or "")
+    scheme, _, rest = text.partition(" ")
+    result["scheme"] = scheme
+    for match in _re5.finditer(r'(\w+)="((?:[^"\\]|\\.)*)"|(\w+)=([^,\s]+)', rest):
+        key = match.group(1) or match.group(3)
+        value = match.group(2) if match.group(2) is not None else match.group(4)
+        result[key] = value.replace('\\"', '"')
+    return result
+
+
+def scope_step_up(current_scopes, challenge):
+    current = list(current_scopes or [])
+    needed = str((challenge or {}).get("scope") or "").split()
+    merged = current + [s for s in needed if s not in current]
+    return {"scopes": merged, "added": [s for s in needed if s not in current],
+            "needs_reauth": (challenge or {}).get("error") == "insufficient_scope" and bool(needed),
+            "resource_metadata": (challenge or {}).get("resource_metadata", "")}
+
+
+def validate_oauth_config(raw):
+    cfg = raw or {}
+    problems = []
+    method = cfg.get("client_auth_method") or ("client_secret_basic" if cfg.get("client_secret") else "none")
+    if method not in ("none", "client_secret_basic", "client_secret_post", "private_key_jwt"):
+        problems.append("unknown client_auth_method: " + str(method))
+    if method in ("client_secret_basic", "client_secret_post") and not cfg.get("client_secret"):
+        problems.append("client_secret is required for " + method)
+    if method == "private_key_jwt" and not cfg.get("private_key_path"):
+        problems.append("private_key_path is required for private_key_jwt")
+    redirect = cfg.get("redirect_uri") or ""
+    if redirect and not is_loopback_redirect(redirect):
+        problems.append("redirect_uri must be loopback for a desktop/CLI client")
+    return problems
+
+
+def is_loopback_redirect(uri):
+    parts = _urlsplit2(str(uri or ""))
+    return parts.scheme == "http" and parts.hostname in ("127.0.0.1", "localhost", "::1")
+
+
+def oauth_client_auth(raw, form=None):
+    """Return (headers, form) applying the configured client authentication."""
+    cfg = raw or {}
+    form = dict(form or {})
+    headers = {}
+    method = cfg.get("client_auth_method") or ("client_secret_basic" if cfg.get("client_secret") else "none")
+    client_id = cfg.get("client_id") or ""
+    secret = cfg.get("client_secret") or ""
+    if method == "client_secret_basic" and client_id:
+        token = _base64.b64encode((client_id + ":" + secret).encode()).decode()
+        headers["Authorization"] = "Basic " + token
+    elif method == "client_secret_post":
+        form["client_id"] = client_id
+        form["client_secret"] = secret
+    elif client_id:
+        form.setdefault("client_id", client_id)
+    return headers, form
+
+
+def build_revocation_form(token, raw=None, token_type_hint="access_token"):
+    headers, form = oauth_client_auth(raw, {"token": token, "token_type_hint": token_type_hint})
+    return headers, form
+
+
+def build_introspection_form(token, raw=None):
+    return oauth_client_auth(raw, {"token": token})
+
+
+def mtls_context(cert_file, key_file=None, ca_file=None):
+    for label, path in (("cert_file", cert_file), ("key_file", key_file), ("ca_file", ca_file)):
+        if path and not _Path2(path).expanduser().is_file():
+            raise ValueError("mTLS " + label + " not found: " + str(path))
+    context = _ssl.create_default_context(cafile=str(_Path2(ca_file).expanduser()) if ca_file else None)
+    context.load_cert_chain(certfile=str(_Path2(cert_file).expanduser()),
+                            keyfile=str(_Path2(key_file).expanduser()) if key_file else None)
+    return context
+
+
+def identity_headers(user_id, header_name="X-B3-User"):
+    value = str(user_id or "").strip()
+    if not value or "\r" in value or "\n" in value:
+        return {}
+    if not _re5.fullmatch(r"[A-Za-z0-9-]+" , header_name):
+        raise ValueError("invalid identity header name")
+    return {header_name: value}
+
+
+def expand_headers_env(headers, env=None):
+    from .mcp import expand_config_env
+    return expand_config_env(dict(headers or {}), env=env)
+
+
+def parse_sse_events(text):
+    events, current = [], {"data": []}
+    for line in str(text or "").splitlines():
+        if not line.strip():
+            if current["data"] or "id" in current or "event" in current:
+                current["data"] = "\n".join(current["data"])
+                events.append(current)
+            current = {"data": []}
+            continue
+        field, _, value = line.partition(":")
+        value = value[1:] if value.startswith(" ") else value
+        if field == "data":
+            current["data"].append(value)
+        elif field in ("id", "event", "retry"):
+            current[field] = value
+    if current["data"] or "id" in current:
+        current["data"] = "\n".join(current["data"])
+        events.append(current)
+    return events
+
+
+def last_event_id(events):
+    for event in reversed(events or []):
+        if event.get("id"):
+            return event["id"]
+    return None
+
+
+def validate_elicitation_content(schema, content):
+    problems = []
+    properties = (schema or {}).get("properties") or {}
+    for name in (schema or {}).get("required") or []:
+        if name not in (content or {}):
+            problems.append("missing required field: " + name)
+    for name, value in (content or {}).items():
+        spec = properties.get(name) or {}
+        kind = spec.get("type")
+        if kind == "boolean" and not isinstance(value, bool):
+            problems.append(name + " must be a boolean")
+        elif kind == "integer" and (isinstance(value, bool) or not isinstance(value, int)):
+            problems.append(name + " must be an integer")
+        elif kind == "number" and (isinstance(value, bool) or not isinstance(value, (int, float))):
+            problems.append(name + " must be a number")
+        elif kind == "string":
+            if not isinstance(value, str):
+                problems.append(name + " must be a string")
+            elif spec.get("format") == "email" and "@" not in value:
+                problems.append(name + " must be an email address")
+            elif spec.get("format") in ("uri", "url") and not value.startswith(("http://", "https://")):
+                problems.append(name + " must be a URL")
+        if "enum" in spec and value not in spec["enum"]:
+            problems.append(name + " must be one of " + ", ".join(str(v) for v in spec["enum"]))
+    return problems
+
+
+def validate_sampling_params(params, max_tokens_cap=8192):
+    problems = []
+    params = params or {}
+    messages = params.get("messages")
+    if not isinstance(messages, list) or not messages:
+        problems.append("sampling requires at least one message")
+    else:
+        for message in messages:
+            if not isinstance(message, dict) or message.get("role") not in ("user", "assistant"):
+                problems.append("sampling message role must be user or assistant")
+                break
+    max_tokens = params.get("maxTokens")
+    if not isinstance(max_tokens, int) or isinstance(max_tokens, bool) or max_tokens <= 0:
+        problems.append("sampling maxTokens must be a positive integer")
+    elif max_tokens > max_tokens_cap:
+        problems.append("sampling maxTokens exceeds cap " + str(max_tokens_cap))
+    if params.get("includeContext") not in (None, "none", "thisServer", "allServers"):
+        problems.append("sampling includeContext is invalid")
+    prefs = params.get("modelPreferences") or {}
+    for key in ("costPriority", "speedPriority", "intelligencePriority"):
+        if key in prefs and not (isinstance(prefs[key], (int, float)) and 0 <= prefs[key] <= 1):
+            problems.append("modelPreferences." + key + " must be between 0 and 1")
+    return problems
