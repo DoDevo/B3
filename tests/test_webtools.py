@@ -2,6 +2,8 @@
 
 import io
 import json
+import socket
+import time
 import sys
 import tempfile
 import unittest
@@ -16,6 +18,23 @@ from b3_agent import webtools
 API_ENV = {"B3_BASE_URL": "https://api.example/v1/", "B3_API_KEY": "test-key",
            "B3_MODEL": "chat-model"}
 PUBLIC_DNS = [(2, 1, 6, "", ("93.184.216.34", 0))]
+
+# No real network: macOS DNS/socket hangs must fail fast, never block CI.
+# Tests needing DNS/HTTP mock it explicitly (public_dns / recording_opener).
+def _no_network(*args, **kwargs):
+    raise OSError("real network disabled in test_webtools")
+
+_PATCHERS = []
+def setUpModule():
+    webtools.DNS_TIMEOUT = 2
+    for target in ("socket.getaddrinfo", "socket.create_connection", "urllib.request.urlopen"):
+        patcher = mock.patch(target, _no_network)
+        patcher.start()
+        _PATCHERS.append(patcher)
+
+def tearDownModule():
+    while _PATCHERS:
+        _PATCHERS.pop().stop()
 
 
 class FakeHeaders(dict):
@@ -306,6 +325,26 @@ class ToolsetTests(unittest.TestCase):
         result = webtools.call_tool("nope", {}, env={})
         self.assertFalse(result["ok"])
         self.assertIn("Unknown", result["error"])
+
+
+class DnsTimeoutTests(unittest.TestCase):
+    def test_slow_dns_times_out_instead_of_hanging(self):
+        def slow_dns(host, *args, **kwargs):
+            time.sleep(0.5)
+            return PUBLIC_DNS
+        started = time.monotonic()
+        with mock.patch.object(webtools.socket, "getaddrinfo", slow_dns), mock.patch.object(webtools, "DNS_TIMEOUT", 0.05):
+            self.assertFalse(webtools.validate_url("https://example.com/"))
+        self.assertLess(time.monotonic() - started, 0.4)
+
+    def test_reserved_hosts_never_resolve(self):
+        with mock.patch.object(webtools.socket, "getaddrinfo", side_effect=AssertionError("DNS called")):
+            self.assertFalse(webtools.validate_url("https://api.example/x"))
+            self.assertFalse(webtools.validate_url("https://host.invalid/x"))
+
+    def test_unmocked_network_is_disabled(self):
+        with self.assertRaises(OSError):
+            socket.getaddrinfo("example.com", None)
 
 
 if __name__ == "__main__":
