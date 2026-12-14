@@ -133,3 +133,58 @@ def get_logger(name: str = "b3") -> logging.Logger:
     if name != "b3" and not name.startswith("b3."):
         name = f"b3.{name}"
     return logging.getLogger(name)
+
+
+# --- Lane 8 parity hardening: rotation permissions, validation, name hygiene ---
+_orig_setup_logging = setup_logging
+_orig_get_logger = get_logger
+
+
+def _chmod_private(path):
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+
+
+def setup_logging(data_dir=None, *, level=logging.INFO, console=False,
+                  max_bytes=1_000_000, backup_count=3, extra_values=(),
+                  force=False):
+    if not isinstance(level, int) or isinstance(level, bool) or not 0 <= level <= 50:
+        raise ValueError("level must be an int between 0 and 50")
+    if not isinstance(max_bytes, int) or max_bytes < 1024:
+        raise ValueError("max_bytes must be at least 1024")
+    if not isinstance(backup_count, int) or not 0 <= backup_count <= 50:
+        raise ValueError("backup_count must be between 0 and 50")
+    paths = _orig_setup_logging(data_dir, level=level, console=console,
+                                 max_bytes=max_bytes, backup_count=backup_count,
+                                 extra_values=extra_values, force=force)
+    # A repeat call for the same dir is idempotent in the original; still
+    # honour a changed level and re-tighten rotated files, which the
+    # rotating handler recreates with the process umask.
+    root = logging.getLogger("b3")
+    root.setLevel(level)
+    for handler in root.handlers:
+        if (handler.get_name() or "").startswith(_HANDLER_PREFIX):
+            if handler.level != logging.WARNING:
+                handler.setLevel(level)
+            base = getattr(handler, "baseFilename", None)
+            if base:
+                _chmod_private(base)
+                for i in range(1, backup_count + 1):
+                    _chmod_private(f"{base}.{i}")
+                orig_rollover = getattr(handler, "doRollover", None)
+                if orig_rollover is not None and not getattr(handler, "_b3_chmod_rollover", False):
+                    def _rollover(_orig=orig_rollover, _base=base, _n=backup_count):
+                        _orig()
+                        _chmod_private(_base)
+                        for i in range(1, _n + 1):
+                            _chmod_private(f"{_base}.{i}")
+                    handler.doRollover = _rollover
+                    handler._b3_chmod_rollover = True
+    return paths
+
+
+def get_logger(name="b3"):
+    clean = "".join(c if (c.isalnum() or c in "._-") else "_" for c in str(name))[:80]
+    return _orig_get_logger(clean or "b3")
