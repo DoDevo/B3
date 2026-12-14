@@ -254,3 +254,80 @@ def update_profile(store: ProfileStore, source, name: Optional[str] = None) -> s
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(data)
     return slug
+
+
+# --- Lane 8 parity hardening (original code) ---
+_SECRET_FILES = _SECRET_FILES | {"credentials.json", ".envrc", "hosts.yml",
+    "hosts.yaml", ".git-credentials", "wallet.dat", "terraform.tfstate"}
+_SECRET_SUFFIXES = _SECRET_SUFFIXES + (".kdbx", ".keystore", ".jks")
+_DANGEROUS_KEYS = {"approval_policy", "approval", "backend", "backends",
+    "extra_args", "docker_extra_args", "allowlist", "session_rules"}
+_orig_scrub_secrets = scrub_secrets
+_orig_manifest = _manifest
+_orig_read_bundle = _read_bundle
+_orig_collect = _collect
+
+
+def scrub_secrets(value):
+    cleaned = _orig_scrub_secrets(value)
+    def walk(node):
+        if isinstance(node, dict):
+            return {k: walk(v) for k, v in node.items()
+                    if str(k).lower() not in _DANGEROUS_KEYS}
+        if isinstance(node, list):
+            return [walk(v) for v in node]
+        if isinstance(node, str):
+            try:
+                from .security import redact_secrets
+                return redact_secrets(node)
+            except Exception:
+                return node
+        return node
+    return walk(cleaned)
+
+
+def _manifest(files):
+    manifest = _orig_manifest(files)
+    checksums = manifest.get("files")
+    if not isinstance(checksums, dict) or not checksums:
+        raise DistributionError("distribution manifest has no checksums")
+    listed = {_safe_rel(str(rel)) for rel in checksums}
+    present = {rel for rel in files if rel != MANIFEST_NAME}
+    if listed != present:
+        raise DistributionError(
+            "distribution files do not match manifest (unlisted: %s; missing: %s)"
+            % (sorted(present - listed), sorted(listed - present)))
+    return manifest
+
+
+def _read_bundle(source):
+    path = Path(source)
+    if path.is_file() and path.suffix.lower() == ".zip":
+        try:
+            with zipfile.ZipFile(path) as archive:
+                names = [info.filename for info in archive.infolist() if not info.is_dir()]
+        except zipfile.BadZipFile as exc:
+            raise DistributionError("not a valid zip distribution: %s" % exc)
+        if len(names) != len(set(names)):
+            raise DistributionError("duplicate entries in distribution")
+    return _orig_read_bundle(source)
+
+
+def _collect(profile, include_skills, include_memory):
+    files = _orig_collect(profile, include_skills, include_memory)
+    try:
+        from .security import redact_secrets
+    except Exception:
+        return files
+    out = {}
+    for rel, data in files.items():
+        try:
+            text = data.decode("utf-8")
+        except UnicodeDecodeError:
+            out[rel] = data
+        else:
+            out[rel] = redact_secrets(text).encode("utf-8")
+    return out
+
+
+__all__ = __all__ + ["update_profile"]
