@@ -8,14 +8,21 @@ on:
 permissions:
   contents: read
 
+# Lane 9/10: never cancel a main run. The macOS job can queue for
+# 15-39 min waiting for a runner, so cancel-in-progress on every push
+# (runs #510-#517) meant Test B3 almost never produced a result and
+# hid real failures. Pull-request runs still cancel superseded work.
 concurrency:
   group: test-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
     runs-on: ${{ matrix.os }}
+    # Fail a hung job in 10 min instead of the 6 h default; queue time
+    # waiting for a runner does not count against this limit.
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -38,9 +45,9 @@ jobs:
       OPENAI_API_KEY: ""
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
       - name: Set up Python ${{ matrix.python-version }}
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python-version }}
       - name: Compile all Python sources
@@ -64,5 +71,3 @@ jobs:
           fi
           echo "$output" | grep -qi "API key" || { echo "Refusal did not mention the API key"; exit 1; }
           echo "No-key refusal verified (exit $code)"
-
-          
