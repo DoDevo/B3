@@ -638,3 +638,16 @@ def describe_providers(config: Any = None) -> str:
             line += " sign in: " + profile.auth_url
         lines.append(line)
     return "\n".join(lines)
+
+
+
+# MIT notice: provider-profile concepts adapted for B3 (renamed) from
+# Hermes Agent (NousResearch/hermes-agent, providers/base.py).
+# MIT License -- Copyright (c) 2025 Nous Research. Permission is hereby
+# granted, free of charge, to any person obtaining a copy of this software
+# and associated documentation files, to deal in the Software without
+# restriction, subject to including the above copyright notice and this
+# permission notice in all copies or substantial portions of the Software.
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
+# Nous Portal in B3 is a third-party static-API-key flow via
+# https://portal.nousresearch.com, not Hermes Portal OAuth.
