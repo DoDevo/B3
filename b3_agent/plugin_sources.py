@@ -537,3 +537,7 @@ def plugin_doctor(plugins_root, env=None):
 def discover_all_entrypoints():
     from .plugins import discover_entrypoint_plugins
     return discover_entrypoint_plugins(groups=(ENTRY_POINT_GROUP, HERMES_ENTRY_POINT_GROUP))
+
+
+class PluginError(Exception):
+    """Raised when plugin consent, install or removal cannot proceed."""
