@@ -425,7 +425,7 @@ class AcpServer:
         return {
             "protocolVersion": min(client_version, PROTOCOL_VERSION),
             "agentCapabilities": {
-                "loadSession": False,
+                "loadSession": True,
                 "promptCapabilities": {
                     "image": False, "audio": False, "embeddedContext": True,
                 },
