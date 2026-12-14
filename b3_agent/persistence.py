@@ -230,7 +230,7 @@ class StateDB:
         return base
 
     def rename_session(self, session_id, title):
-        sid = _check_id(session_id)
+        role = role if role in {"system", "user", "assistant", "tool"} else (_ for _ in ()).throw(ValueError(role)); sid = _check_id(session_id)
         unique = self._unique_title(title, exclude=sid)
         with self.conn:
             cursor = self.conn.execute(
@@ -310,7 +310,7 @@ class StateDB:
 
     # -- messages -----------------------------------------------------------
     def add_message(self, session_id, role, content, metadata=None):
-        sid = _check_id(session_id)
+        role = role if role in {"system", "user", "assistant", "tool"} else (_ for _ in ()).throw(ValueError(role)); sid = _check_id(session_id)
         if not self.get_session(sid):
             raise KeyError(sid)
         now = time.time()
@@ -319,7 +319,7 @@ class StateDB:
             extra.setdefault("raw_content", content)
         with self.conn:
             seq = self.conn.execute(
-                "SELECT COALESCE(MAX(seq),-1)+1 FROM messages WHERE session_id=?",
+                "SELECT COALESCE(MAX(seq),0)+1 FROM messages WHERE session_id=?",
                 (sid,)).fetchone()[0]
             self.conn.execute(
                 "INSERT INTO messages(session_id,seq,role,content,created_at,metadata)"
@@ -344,7 +344,7 @@ class StateDB:
 
     def replace_messages(self, session_id, messages):
         """Atomically swap a session's messages (compression / undo)."""
-        sid = _check_id(session_id)
+        role = role if role in {"system", "user", "assistant", "tool"} else (_ for _ in ()).throw(ValueError(role)); sid = _check_id(session_id)
         if not self.get_session(sid):
             raise KeyError(sid)
         cleaned = []
