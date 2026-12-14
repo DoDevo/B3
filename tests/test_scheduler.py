@@ -329,3 +329,34 @@ class SchedulerTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Lane4CronTests(unittest.TestCase):
+    def test_validate_fields(self):
+        from b3_agent.scheduler import validate_cron_fields
+        out = validate_cron_fields({'repeat': 3, 'skills': ['a'], 'deliver': 'telegram'})
+        self.assertEqual(out['repeat'], 3)
+        with self.assertRaises(ValueError):
+            validate_cron_fields({'bogus': 1})
+        with self.assertRaises(ValueError):
+            validate_cron_fields({'no_agent': True})
+    def test_repeat_and_deliver(self):
+        from b3_agent.scheduler import deliver_result, repeat_exhausted
+        self.assertTrue(repeat_exhausted({'repeat': 2, 'run_count': 2}))
+        self.assertFalse(repeat_exhausted({'repeat': 2, 'run_count': 1}))
+        self.assertEqual(deliver_result({}, 'hi'), 'local')
+        self.assertEqual(deliver_result({}, None), 'silent')
+        sent = []
+        deliver_result({'deliver': 'telegram'}, 'hi', lambda t, x: sent.append((t, x)))
+        self.assertEqual(sent, [('telegram', 'hi')])
+    def test_script_job_silence(self):
+        from b3_agent.scheduler import run_script_job
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'job.py'
+            path.write_text("print('[SILENT]')", encoding='utf-8')
+            self.assertIsNone(run_script_job({'script': str(path)}))
+            path.write_text("print('done')", encoding='utf-8')
+            self.assertEqual(run_script_job({'script': str(path)}), 'done')
+    def test_scheduler_has_hermes_operations(self):
+        for name in ('update_job', 'trigger_job', 'pause_job', 'resume_job'):
+            self.assertTrue(hasattr(Scheduler, name), name)
