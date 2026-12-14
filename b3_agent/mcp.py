@@ -603,12 +603,12 @@ def build_client_capabilities(config=None):
     return caps
 
 
-class ServerRequestHandler:
+class ServerRequestHandler:  # Hermes MCP roots/sampling parity for B3 (MIT; see NOTICE.md)
     """Sampling, elicitation and roots for server-initiated MCP requests."""
 
     def __init__(self, roots=(), sampling_handler=None, elicitation_handler=None,
                  max_sampling_calls=None):
-        self.roots = [{"uri": r if str(r).startswith("file://") else Path(r).as_uri(),
+        self.roots = [{"uri": r if str(r).startswith("file://") else ("file://" + str(r) if str(r).startswith("/") else Path(r).expanduser().resolve().as_uri()),
                        "name": Path(str(r).replace("file://", "")).name} for r in roots]
         self.sampling_handler = sampling_handler
         self.elicitation_handler = elicitation_handler
