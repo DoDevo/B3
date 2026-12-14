@@ -372,17 +372,17 @@ def delegate_task(parent, goal=None, tasks=None, context=None, toolsets=None, ro
                 jobs.append((parent, str(item), context, max_steps))
     elif goal:
         jobs.append((parent, str(goal), context, max_steps))
-        jobs = [job for job in jobs if job[1].strip()]
-        if not jobs:
-            return {"ok": False, "error": "goal or tasks required", "results": []}
-            from concurrent.futures import ThreadPoolExecutor
-            if background:
-                pool = ThreadPoolExecutor(max_workers=len(jobs))
-                futures = [pool.submit(_run_delegate_job, job) for job in jobs]
-                return {"ok": True, "background": True, "count": len(jobs), "role": role, "toolsets": list(toolsets or []), "join": lambda: {"ok": True, "results": [f.result() for f in futures]}}
-            if len(jobs) == 1:
-                results = [_run_delegate_job(jobs[0])]
-            else:
-                with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
-                    results = list(pool.map(_run_delegate_job, jobs))
-            return {"ok": all(r.get("status", "completed") == "completed" or r.get("ok", True) for r in results), "results": results, "count": len(results), "role": role, "toolsets": list(toolsets or [])}
+    jobs = [job for job in jobs if job[1].strip()]
+    if not jobs:
+        return {"ok": False, "error": "goal or tasks required", "results": []}
+        from concurrent.futures import ThreadPoolExecutor
+        if background:
+            pool = ThreadPoolExecutor(max_workers=len(jobs))
+            futures = [pool.submit(_run_delegate_job, job) for job in jobs]
+            return {"ok": True, "background": True, "count": len(jobs), "role": role, "toolsets": list(toolsets or []), "join": lambda: {"ok": True, "results": [f.result() for f in futures]}}
+        if len(jobs) == 1:
+            results = [_run_delegate_job(jobs[0])]
+        else:
+            with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+                results = list(pool.map(_run_delegate_job, jobs))
+        return {"ok": all(r.get("status", "completed") == "completed" or r.get("ok", True) for r in results), "results": results, "count": len(results), "role": role, "toolsets": list(toolsets or [])}
