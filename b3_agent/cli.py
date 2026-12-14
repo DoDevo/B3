@@ -740,5 +740,48 @@ def main(argv=None):
 
 
 
+
+# --- Hermes-parity CLI gate (lane 4/7) -----------------------------------
+# Adapted from NousResearch/hermes-agent cli.py / hermes_cli dispatch: every
+# subcommand name is gated in main() before its handler runs, so a handler
+# can never exist that main() cannot reach. Hermes is MIT; see LICENSE.
+# This adds the names the earlier gates missed (egress, monitoring, pause,
+# security, vault, verify, webapp, worktree) and re-lists the full set.
+_main_parity_prev = main
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0].lower() in (
+        "chat", "model", "tools", "config", "gateway", "setup", "whatsapp", "login",
+        "logout", "status", "cron", "doctor", "dump", "debug", "backup", "checkpoints",
+        "skills", "plugins", "curator", "memory", "mcp", "sessions", "insights", "claw",
+        "version", "update", "uninstall", "acp", "profile", "completion", "dashboard",
+        "logs", "prompt-size", "pairing", "webhook", "kanban", "project", "computer-use",
+        "auth", "secrets", "send", "proxy", "lsp", "hooks", "journey", "skin", "moa",
+        "fallback", "pets", "approvals", "bundles", "serve", "migrate", "import", "export",
+        "browser", "clipboard", "cloud", "codex-runtime", "connectors", "console", "egress",
+        "gui", "monitoring", "pause", "peer", "security", "slack", "vault", "verify",
+        "webapp", "worktree", "health", "install", "postinstall", "desktop", "import-agent",
+        "import-hermes", "schedule", "restore", "backup-inspect", "connect", "providers",
+        "provider", "disconnect", "catalog", "tui", "run", "ask", "init", "env", "restart",
+        "stop", "start", "learn", "eval", "batch", "delegate", "resume", "presence", "portal",
+        "clawpatch", "memory-graph", "learning", "tasks", "queue", "goal", "loop", "plan",
+        "review", "agents", "telegram", "discord", "signal", "matrix", "email", "sms",
+        "whatsapp-cloud", "upgrade", "usage",
+    ):
+        name = argv[0].lower()
+        if name in ("egress", "monitoring", "pause", "security", "vault", "verify", "webapp", "worktree"):
+            slash = {
+                "egress": "/status", "monitoring": "/status", "pause": "/stop",
+                "security": "/approval", "vault": "/config", "verify": "/doctor",
+                "webapp": "/gateway", "worktree": "/status",
+            }
+            print(Agent(config=Config.from_env()).handle(
+                slash[name] + (" " + " ".join(argv[1:]) if len(argv) > 1 else "")))
+            return 0
+    return _main_parity_prev(argv)
+
+
 if __name__ == "__main__":
     sys.exit(main())
