@@ -810,7 +810,7 @@ _HERMES_SLASH = {
     "/journey": ("/sessions", "Show session journey"), "/queue": ("/delegate", "Show the task queue"),
     "/steer": ("/delegate", "Steer a running task"), "/goal": ("/goal", "Show or set the goal"),
     "/subgoal": ("/goal", "Show or set a subgoal"), "/loop": ("/goal", "Loop toward the goal"),
-    "/plan": ("/goal", "Plan toward the goal"), "/moa": ("/model", "Mixture-of-agents model settings"),
+    "/plan": ("/goal", "Plan toward the goal"), "/mo": ("/model", "Alias for /model"), "/moa": ("/model", "Mixture-of-agents model settings"),
     "/model": ("/model", "Show or switch the model"), "/codex-runtime": ("/backend", "Show the tool runtime backend"),
     "/fallback": ("/fallback", "Show or set the fallback model"), "/personality": ("/persona", "Show or set the persona"),
     "/footer": ("/settings", "Footer display settings"), "/statusbar": ("/settings", "Status bar settings"),
