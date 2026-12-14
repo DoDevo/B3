@@ -199,7 +199,7 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                 def _ping() -> str:
                     result = agent.client.chat([{"role": "user", "content": "Reply with: pong"}], tools=None)
                     return str(getattr(result, "content", result) or "ok")[:120]
-                return doctor_report(config, ping=_ping if arg == "ping" else None)
+                return doctor_report(config, ping=(lambda cfg: _ping()) if arg == "ping" else None)
             if command == "/models":
                 try:
                     models = list_models(config)
@@ -649,7 +649,7 @@ def _core_command(agent, command, arg):
         def _ping():
             result = agent.client.chat([{"role": "user", "content": "Reply with: pong"}], tools=None)
             return str(getattr(result, "content", result) or "ok")[:120]
-        return doctor_report(config, ping=_ping if arg == "ping" else None)
+        return doctor_report(config, ping=(lambda cfg: _ping()) if arg == "ping" else None)
     if command == "/models":
         try:
             models = list_models(config)
