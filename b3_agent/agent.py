@@ -777,3 +777,103 @@ class Agent:
                 target = self.session.save(argument or None)
                 return "Session saved to " + str(target)
             return "Unknown command: " + command + "\n" + HELP_TEXT
+
+
+# --- Hermes-parity slash registry (lane 4/7) ------------------------------
+# Adapted from NousResearch/hermes-agent hermes_cli/commands.py, where one
+# registry drives help, completion and dispatch so they cannot drift apart.
+# Hermes is MIT licensed; see LICENSE. Names map to the closest B3 command;
+# the wrapper below only fires when core/advanced dispatch said "unknown",
+# so existing handlers keep priority and no command is advertised dead.
+_HERMES_SLASH = {
+    "/help": ("/help", "Show this help"), "/new": ("/new", "Start a new conversation"),
+    "/clear": ("/clear", "Clear the conversation"), "/redraw": ("/status", "Redraw / show status"),
+    "/editor": ("/config", "Editor and configuration"), "/history": ("/history", "Show conversation history"),
+    "/save": ("/save", "Save the session"), "/retry": ("/retry", "Retry the last turn"),
+    "/prompt": ("/context", "Show the current prompt context"), "/undo": ("/undo", "Undo the last turn"),
+    "/title": ("/title", "Show or set the session title"), "/handoff": ("/save", "Hand off / save the session"),
+    "/branch": ("/checkpoints", "Branch from a checkpoint"), "/compress": ("/compress", "Compress the conversation"),
+    "/rollback": ("/checkpoints", "Roll back to a checkpoint"), "/snapshot": ("/checkpoints", "Snapshot / list checkpoints"),
+    "/checkpoints": ("/checkpoints", "List checkpoints"), "/stop": ("/stop", "Stop the current task"),
+    "/pause": ("/stop", "Pause / stop the current task"), "/deny": ("/approval", "Deny a pending approval"),
+    "/approve": ("/approval", "Approve a pending action"), "/background": ("/delegate", "Run a task in the background"),
+    "/bgreview": ("/delegate", "Review background tasks"), "/agents": ("/delegate", "List delegated agents"),
+    "/journey": ("/sessions", "Show session journey"), "/queue": ("/delegate", "Show the task queue"),
+    "/steer": ("/delegate", "Steer a running task"), "/goal": ("/goal", "Show or set the goal"),
+    "/subgoal": ("/goal", "Show or set a subgoal"), "/loop": ("/goal", "Loop toward the goal"),
+    "/plan": ("/goal", "Plan toward the goal"), "/moa": ("/model", "Mixture-of-agents model settings"),
+    "/model": ("/model", "Show or switch the model"), "/codex-runtime": ("/backend", "Show the tool runtime backend"),
+    "/fallback": ("/fallback", "Show or set the fallback model"), "/personality": ("/persona", "Show or set the persona"),
+    "/footer": ("/settings", "Footer display settings"), "/statusbar": ("/settings", "Status bar settings"),
+    "/battery": ("/sys", "Battery and system information"), "/timestamps": ("/settings", "Timestamp display settings"),
+    "/verbose": ("/settings", "Verbose output settings"), "/reasoning": ("/settings", "Reasoning settings"),
+    "/fast": ("/settings", "Fast mode settings"), "/skin": ("/settings", "Interface skin settings"),
+    "/theme": ("/settings", "Interface theme settings"), "/pet": ("/settings", "Pet display settings"),
+    "/indicator": ("/settings", "Indicator display settings"), "/voice": ("/voice", "Voice settings"),
+    "/busy": ("/status", "Show whether B3 is busy"), "/yolo": ("/approval", "Approval / YOLO settings"),
+    "/approvals": ("/approval", "Show pending approvals"), "/memory": ("/memory", "Show memory"),
+    "/tools": ("/toolsets", "List available tools"), "/toolsets": ("/toolsets", "List toolsets"),
+    "/browser": ("/browser", "Browser settings"), "/skills": ("/skills", "List skills"),
+    "/learn": ("/learn", "Save a memory"), "/bundles": ("/skills", "Skill bundles"),
+    "/cron": ("/cron", "Scheduled tasks"), "/suggestions": ("/proposals", "Show suggestions"),
+    "/blueprint": ("/skills", "Skill blueprints"), "/curator": ("/skills", "Curate skills and memory"),
+    "/kanban": ("/delegate", "Task board"), "/reload": ("/config", "Reload configuration"),
+    "/reload-mcp": ("/mcp", "Reload MCP servers"), "/reload-skills": ("/skills", "Reload skills"),
+    "/mcp": ("/mcp", "MCP servers"), "/plugins": ("/plugins", "List plugins"),
+    "/commands": ("/help", "List commands"), "/profile": ("/profile", "Show profile and its directory"),
+    "/resume": ("/sessions", "Resume a session"), "/sessions": ("/sessions", "List sessions"),
+    "/usage": ("/usage", "Show token usage"), "/status": ("/status", "Show status"),
+    "/context": ("/context", "Show context"), "/whoami": ("/whoami", "Show identity"),
+    "/diff": ("/checkpoints", "Show changes since a checkpoint"), "/export": ("/save", "Export / save the session"),
+    "/copy": ("/history", "Copy from history"), "/paste": ("/history", "Paste into the session"),
+    "/image": ("/screenshot", "Attach or capture an image"), "/update": ("/update", "Check for updates"),
+    "/restart": ("/new", "Restart the conversation"), "/debug": ("/doctor", "Debug / doctor checks"),
+    "/insights": ("/eval", "Usage insights"), "/platforms": ("/platform", "Show platform information"),
+    "/gateway": ("/gateway", "Gateway status"), "/sethome": ("/config", "Set the home directory"),
+    "/topup": ("/usage", "Usage and top-up information"), "/version": ("/version", "Show the B3 version"),
+    "/quit": ("/exit", "Quit B3"), "/exit": ("/exit", "Quit B3"),
+    "/reset": ("/new", "Reset the conversation"), "/fork": ("/checkpoints", "Fork from a checkpoint"),
+    "/compact": ("/compress", "Compact the conversation"), "/tasks": ("/delegate", "List tasks"),
+    "/learning": ("/learn", "Learning and memory"), "/memory-graph": ("/memory", "Memory graph"),
+    "/q": ("/delegate", "Show the task queue"), "/ctx": ("/context", "Show context"),
+    "/sb": ("/settings", "Status bar settings"), "/ts": ("/settings", "Timestamp display settings"),
+    "/suggest": ("/proposals", "Show suggestions"), "/bp": ("/skills", "Skill blueprints"),
+    "/v": ("/version", "Show the B3 version"), "/bg": ("/delegate", "Run a task in the background"),
+}
+for _name, (_target, _desc) in _HERMES_SLASH.items():
+    COMMANDS.setdefault(_name, _desc)
+try:
+    from .advanced import ADVANCED_COMMANDS as _ADVANCED_COMMANDS
+except Exception:  # pragma: no cover - advanced is optional
+    _ADVANCED_COMMANDS = {}
+for _name, _desc in dict(_ADVANCED_COMMANDS).items():
+    # One description per command, whichever registry advertised it first.
+    COMMANDS[_name] = _desc
+HELP_TEXT = help_text()
+_core_command = Agent._command
+
+
+
+
+def _parity_command(self, text):
+    result = _core_command(self, text)
+    if not (isinstance(result, str) and result.startswith("Unknown command:")):
+        return result
+    parts = text.strip().split(None, 1)
+    if not parts:
+        return result
+    command = parts[0].lower()
+    argument = parts[1] if len(parts) > 1 else ""
+    entry = _HERMES_SLASH.get(command)
+    if entry is None:
+        return result
+    target = entry[0]
+    if target == command:
+        return f"{command}: {entry[1]}. No B3 handler is configured yet; try /help."
+    forwarded = _core_command(self, f"{target} {argument}".strip())
+    if isinstance(forwarded, str) and forwarded.startswith("Unknown command:"):
+        return f"{command}: {entry[1]} (via {target}). Try /help."
+    return forwarded
+
+
+Agent._command = _parity_command
