@@ -580,3 +580,49 @@ __all__ = [
     "disconnect", "exchange_code", "is_expired", "mask_secret", "pkce_pair",
     "refresh_token", "resolve_credential", "save_token", "store_token",
 ]
+
+
+# Hermes hermes_cli/auth_device_flow.py parity (renamed for B3; see
+# NOTICE.md): shared device-code polling with pending/slow_down/expired
+# handling. No Hermes client id or secret is used; callers pass their own.
+def device_code_flow(device_url, token_url, client_id, *, scope="", opener=None, print_fn=print, sleep=time.sleep, timeout=None):
+    post = opener or (lambda url, data: _post_form(url, data))
+    payload = post(device_url, {"client_id": client_id, **({"scope": scope} if scope else {})})
+    if not isinstance(payload, dict) or not payload.get("device_code"):
+        raise AuthError("Device authorization failed: " + str((payload or {}).get("error") or payload))
+    verify = payload.get("verification_uri_complete") or payload.get("verification_uri") or payload.get("verification_url") or ""
+    user_code = str(payload.get("user_code") or "")
+    print_fn("Open " + str(verify) + (" and enter code " + user_code if user_code else "") + " to approve sign-in.")
+    interval = max(0.0, float(payload.get("interval") or 5))
+    deadline = time.time() + float(timeout or payload.get("expires_in") or 900)
+    while True:
+        if time.time() >= deadline:
+            raise AuthError("Device authorization timed out; run /connect again.")
+        sleep(interval)
+        token = post(token_url, {"grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": payload["device_code"], "client_id": client_id})
+        if isinstance(token, dict) and token.get("access_token"):
+            return token
+        error = str((token or {}).get("error") or "")
+        if error == "authorization_pending":
+            continue
+        if error == "slow_down":
+            interval += 5
+            continue
+        raise AuthError("Device authorization failed: " + (error or str(token)))
+
+
+_refresh_token_store = refresh_token
+
+
+def refresh_token(store, provider="", token_url="", client_id="", client_secret="", opener=None):
+    if isinstance(store, str):
+        post = opener or (lambda url, data: _post_form(url, data))
+        data = {"grant_type": "refresh_token", "refresh_token": token_url, "client_id": provider}
+        if client_id:
+            data["client_secret"] = client_id
+        payload = post(store, data)
+        if not isinstance(payload, dict) or not payload.get("access_token"):
+            raise AuthError("Token refresh failed: " + str((payload or {}).get("error") or payload))
+        payload.setdefault("refresh_token", token_url)
+        return payload
+    return _refresh_token_store(store, provider, token_url, client_id, client_secret, opener)
