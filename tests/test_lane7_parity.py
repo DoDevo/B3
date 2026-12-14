@@ -10,7 +10,7 @@ def test_file_tools_roundtrip(tmp_path):
     assert "Patched" in tools.patch(str(target), "beta", "delta")
     assert "delta" in tools.search_files("delta", path=str(tmp_path))
     assert "a.txt" in tools.search_files("*.txt", path=str(tmp_path), target="files")
-    assert {s["name"] for s in tools.FILE_TOOL_SCHEMAS} == {"read_file", "write_file", "patch", "search_files", "terminal"}
+    assert {s["name"] for s in tools.FILE_TOOL_SCHEMAS} == {"read_file", "write_file", "patch", "search_files", "terminal", "list_directory", "file_info", "hash_file", "calculate"}
     assert "hello" in tools.dispatch_file_tool("terminal", {"command": "echo hello"})
 
 def test_web_aliases_and_x_search_unavailable(monkeypatch):
