@@ -26,7 +26,7 @@ ADVANCED_COMMANDS: Dict[str, str] = {
     "/compress": "compress older conversation turns", "/stop": "stop the current tool loop",
     "/doctor": "diagnostics with secrets redacted", "/models": "list models from the configured API",
     "/provider": "show or switch provider profile", "/providers": "list providers and connection status",
-    "/connect": "connect a provider (/connect <provider> [api-key])", "/disconnect": "disconnect a provider",
+    "/connect": "connect a provider (/connect <provider>)", "/auth": "auth status or connect (/auth [provider])", "/disconnect": "disconnect a provider",
     "/fallback": "show or set fallback model", "/session": "search or export sessions",
     "/schedule": "scheduled tasks (add/list/remove/run-due)", "/profile": "config profiles (create/switch/export/import/rename/delete/inspect)",
     "/persona": "show or switch persona", "/catalog": "browse catalog", "/backend": "terminal backend", "/lang": "language", "/mcp": "MCP servers and tools",
@@ -216,11 +216,11 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                 if not arg:
                     return describe_providers(config)
                 result = apply_profile(config, arg); _save_config(agent); return result
-            if command == "/connect":
+            if command in {"/connect", "/auth"}:
                 parts = arg.split(None, 1)
                 profile = get_profile(parts[0]) if parts else None
                 if profile is None:
-                    return "Usage: /connect <provider> [api-key]. See /providers."
+                    return describe_providers(config) if command == "/auth" and not parts else "Usage: /connect <provider>. See /providers."
                 key = parts[1].strip() if len(parts) > 1 else ""
                 if profile.auth_type == "local":
                     result = apply_profile(config, profile.name); _save_config(agent)
@@ -229,7 +229,7 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                     lines = [f"Connect {profile.label} ({profile.auth_type})", profile.notes]
                     if profile.auth_url:
                         lines.append(f"Open: {profile.auth_url}")
-                    lines.append("Run /setup and choose this provider for the guided browser/key flow, or /connect " + profile.name + " <api-key>.")
+                    lines.append("In the B3 terminal run /connect " + profile.name + " and paste your key at the hidden prompt; do not paste it in chat.")
                     return "\n".join(line for line in lines if line)
                 apply_profile(config, profile.name); config.api_key = key
                 CredentialStore().set(profile.name, {"type": "api_key", "api_key": key}); _save_config(agent)
