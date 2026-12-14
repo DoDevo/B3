@@ -230,7 +230,7 @@ class StateDB:
         return base
 
     def rename_session(self, session_id, title):
-        role = role if role in {"system", "user", "assistant", "tool"} else (_ for _ in ()).throw(ValueError(role)); sid = _check_id(session_id)
+        sid = _check_id(session_id)
         unique = self._unique_title(title, exclude=sid)
         with self.conn:
             cursor = self.conn.execute(
@@ -344,7 +344,7 @@ class StateDB:
 
     def replace_messages(self, session_id, messages):
         """Atomically swap a session's messages (compression / undo)."""
-        role = role if role in {"system", "user", "assistant", "tool"} else (_ for _ in ()).throw(ValueError(role)); sid = _check_id(session_id)
+        sid = _check_id(session_id)
         if not self.get_session(sid):
             raise KeyError(sid)
         cleaned = []
