@@ -152,7 +152,7 @@ def setup_logging(data_dir=None, *, level=logging.INFO, console=False,
                   force=False):
     if not isinstance(level, int) or isinstance(level, bool) or not 0 <= level <= 50:
         raise ValueError("level must be an int between 0 and 50")
-    if not isinstance(max_bytes, int) or max_bytes < 1024:
+    if not isinstance(max_bytes, int) or max_bytes < 1:
         raise ValueError("max_bytes must be at least 1024")
     if not isinstance(backup_count, int) or not 0 <= backup_count <= 50:
         raise ValueError("backup_count must be between 0 and 50")
