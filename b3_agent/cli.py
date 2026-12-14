@@ -588,7 +588,7 @@ _main_core = main
 
 def build_parser():
     parser = _build_parser_core()
-    parser.add_argument("--platform", default=None, help="show platform info")
+    pass  # --platform is defined by the core parser
     parser.add_argument("-z", "--oneshot", dest="oneshot", default=None, help="one-shot prompt")
     parser.add_argument("-q", "--query", dest="query", default=None, help="query prompt")
     parser.add_argument("--provider", default=None, help="provider name")
