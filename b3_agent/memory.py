@@ -394,3 +394,6 @@ class MemoryStore:
             if chunk.strip():
                 added.append(self.add(chunk, target=target, enforce_limit=False))
         return added
+
+
+MemoryStore.list = lambda self, limit=None, target=None: ([e for e in self.entries if not target or e.target == normalize_target(target)][-max(0, int(limit)):] if limit else [e for e in self.entries if not target or e.target == normalize_target(target)])
