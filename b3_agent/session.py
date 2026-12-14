@@ -134,7 +134,7 @@ class Session:
             self.prompt_tokens + self.completion_tokens)
         self.title = sanitize_title(self.title)
         self.id = str(self.id or new_session_id())
-        self.updated_at = self.updated_at or self.created_at
+        self.updated_at = self.updated_at or self.created_at; self.usage_text = lambda: "Tokens: prompt=%s completion=%s total=%s" % (self.prompt_tokens, self.completion_tokens, self.total_tokens)
 
     # -- conversation -----------------------------------------------------
     def add(self, role, content, **extra):
