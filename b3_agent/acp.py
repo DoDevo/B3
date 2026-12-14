@@ -602,3 +602,38 @@ if __name__ == "__main__":
 
 __all__ = ["AcpError", "AcpServer", "AcpSession", "EchoAgent",
            "prompt_text", "run_acp_server", "tool_kind", "main"]
+
+
+# --- ACP session/load (Hermes parity): resume + replay history as
+# session/update notifications before returning. Original B3 code.
+def _acp_session_load(self, params):
+    result = self._session_resume(params)
+    session_id = params.get('sessionId') or params.get('session_id')
+    session = self.sessions.get(session_id) if hasattr(self, 'sessions') else None
+    agent = getattr(session, 'agent', None) if session else None
+    history = getattr(agent, 'history', None) or getattr(agent, 'messages', None) or []
+    for item in history:
+        if isinstance(item, dict):
+            role = item.get('role') or 'assistant'
+            text = item.get('content') or item.get('text') or ''
+        else:
+            role = getattr(item, 'role', 'assistant')
+            text = getattr(item, 'content', '') or getattr(item, 'text', '')
+        if not isinstance(text, str) or not text:
+            continue
+        kind = 'user_message_chunk' if role == 'user' else 'agent_message_chunk'
+        self.session_update(session_id, {
+            'sessionUpdate': kind, 'content': {'type': 'text', 'text': text}}})
+    return result
+_orig_acp_handle = AcpServer.handle_request
+def _acp_handle_request(self, method, params):
+    if method == 'session/load':
+        return _acp_session_load(self, params or {})
+    result = _orig_acp_handle(self, method, params)
+    if method == 'initialize' and isinstance(result, dict):
+        caps = result.get('agentCapabilities')
+        if isinstance(caps, dict):
+            caps['loadSession'] = True
+    return result
+AcpServer._session_load = _acp_session_load
+AcpServer.handle_request = _acp_handle_request
