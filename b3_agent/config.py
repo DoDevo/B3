@@ -140,7 +140,7 @@ class Config:
 
     @property
     def has_api_key(self):
-        return bool(self.api_key.strip())
+        return bool(self.api_key.strip()) or (self.provider or "").strip().lower() in {"ollama", "local", "llama.cpp", "lmstudio"} or "localhost" in (self.base_url or "") or "127.0.0.1" in (self.base_url or "")
 
     @property
     def _api_root(self):
