@@ -517,7 +517,7 @@ def handle_advanced(agent, raw, argument=""):
     text = (raw or "").strip()
     if argument and " " not in text:
         text = text + " " + str(argument)
-    return _handle_advanced_v2(agent, text)
+    parts = text.split(None, 1); return _original_advanced_core(agent, parts[0], parts[1] if len(parts) > 1 else "") if parts and parts[0] in {"/checkpoints", "/fallback", "/profile"} else _handle_advanced_v2(agent, text)
 
 
 _original_advanced_core = _handle_advanced_core
