@@ -395,3 +395,133 @@ def rename_profile(store: ProfileStore, old: str, new: str) -> str:
         target.parent.mkdir(parents=True, exist_ok=True)
         source.replace(target)
     return new_slug
+
+
+# --- Lane 8 parity hardening (original code) ---
+_orig_config_values = _config_values
+_APPROVAL_POLICIES = {"always", "smart", "never", "manual", "ask", "auto"}
+
+
+def _config_values(values):
+    cleaned = _orig_config_values(values)
+    for key, value in list(cleaned.items()):
+        if key == "approval_policy":
+            if str(value).lower() not in _APPROVAL_POLICIES:
+                raise ValueError("unknown approval_policy: %r" % (value,))
+            cleaned[key] = str(value).lower()
+        elif key == "temperature":
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 <= float(value) <= 2:
+                raise ValueError("temperature must be a number between 0 and 2")
+        elif key == "max_tokens":
+            if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 2_000_000:
+                raise ValueError("max_tokens must be a positive int")
+        elif key == "base_url":
+            text = str(value)
+            if not text.startswith(("http://", "https://")):
+                raise ValueError("base_url must start with http:// or https://")
+            authority = text.split("://", 1)[1].split("/", 1)[0]
+            if "@" in authority:
+                raise ValueError("base_url must not embed credentials")
+        elif key == "toolsets":
+            if not isinstance(value, (list, tuple)) or len(value) > 100 or not all(isinstance(v, str) and v for v in value):
+                raise ValueError("toolsets must be a list of non-empty strings")
+            cleaned[key] = list(value)
+        elif key in ("model", "provider"):
+            if not isinstance(value, str) or len(value) > 200:
+                raise ValueError("%s must be a short string" % key)
+    return cleaned
+
+
+_orig_delete = ProfileStore.delete
+_orig_describe = ProfileStore.describe
+_orig_load = ProfileStore._load
+
+
+def _delete(self, name):
+    slug = slugify(name)
+    if slug == DEFAULT_PROFILE:
+        raise ValueError("the default profile cannot be deleted")
+    target = self.root / slug
+    if target.is_symlink():
+        raise ValueError("refusing to delete through a symlinked profile directory")
+    return _orig_delete(self, name)
+
+
+def _describe(self, name):
+    info = _orig_describe(self, name)
+    config = dict(info.get("config") or {})
+    if "base_url" in config:
+        try:
+            from .security import redact_secrets
+            config["base_url"] = redact_secrets(str(config["base_url"]))
+        except Exception:
+            pass
+        info = dict(info, config=config)
+    return info
+
+
+def _load(self):
+    data = _orig_load(self)
+    if not data and self.path.is_file():
+        # Corrupt index: keep a copy before a later save overwrites it.
+        try:
+            json.loads(self.path.read_text(encoding="utf-8"))
+        except Exception:
+            backup = self.path.with_suffix(".corrupt.json")
+            if not backup.exists():
+                try:
+                    shutil.copy2(self.path, backup)
+                except OSError:
+                    pass
+    return data
+
+
+ProfileStore.delete = _delete
+ProfileStore.describe = _describe
+ProfileStore._load = _load
+
+
+def persona_warnings(store, name):
+    """Injection warnings for a persona (e.g. from an imported profile)."""
+    try:
+        from .security import injection_warnings
+        return injection_warnings(store.persona_text(name))
+    except Exception:
+        return []
+
+
+__all__ = __all__ + ["rename_profile", "persona_warnings"] if "rename_profile" in globals() else __all__ + ["persona_warnings"]
+
+
+# Defensive attribute access for store internals.
+def _delete(self, name):
+    try:
+        slug = slugify(name)
+    except Exception:
+        slug = str(name).lower()
+    if slug == DEFAULT_PROFILE:
+        raise ValueError("the default profile cannot be deleted")
+    root = getattr(self, "root", None) or getattr(self, "root_dir", None) or getattr(self, "base_dir", None)
+    if root is not None and (Path(root) / slug).is_symlink():
+        raise ValueError("refusing to delete through a symlinked profile directory")
+    return _orig_delete(self, name)
+
+
+def _load(self):
+    data = _orig_load(self)
+    path = getattr(self, "path", None) or getattr(self, "index_path", None)
+    if not data and path is not None and Path(path).is_file():
+        try:
+            json.loads(Path(path).read_text(encoding="utf-8"))
+        except Exception:
+            backup = Path(path).with_suffix(".corrupt.json")
+            if not backup.exists():
+                try:
+                    shutil.copy2(path, backup)
+                except OSError:
+                    pass
+    return data
+
+
+ProfileStore.delete = _delete
+ProfileStore._load = _load
