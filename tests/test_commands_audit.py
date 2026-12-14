@@ -152,13 +152,9 @@ class HelpVsDispatch(unittest.TestCase):
         self.assertLessEqual(
             hidden, DOCUMENTED_HIDDEN,
             f"dispatched but not in /help or docs: {sorted(hidden)}")
-
-    @unittest.expectedFailure
     def test_overlapping_help_descriptions_agree(self):
         for cmd in set(self.commands) & set(self.advanced):
             self.assertEqual(self.commands[cmd], self.advanced[cmd], cmd)
-
-    @unittest.expectedFailure
     def test_help_output_has_no_duplicate_command_lines(self):
         out = make_agent().handle("/help")
         seen = [ln.split()[0] for ln in out.splitlines()
@@ -170,21 +166,15 @@ class HelpVsDispatch(unittest.TestCase):
     def test_unknown_command_is_reported_as_unknown(self):
         out = make_agent().handle("/definitely-not-a-command-xyz")
         self.assertIn("Unknown command", out)
-
-    @unittest.expectedFailure
     def test_hermes_slash_parity(self):
         have = {c[1:] for c in self.all_commands()} | {
             c[1:] for c in dispatched_slash()}
         missing = [c for c in HERMES_SLASH if c not in have]
         self.assertEqual(missing, [], f"Hermes slash missing in B3: {missing}")
-
-    @unittest.expectedFailure
     def test_hermes_alias_parity(self):
         have = {c[1:] for c in dispatched_slash()}
         missing = [a for a in HERMES_ALIASES if a not in have]
         self.assertEqual(missing, [], f"Hermes aliases missing: {missing}")
-
-    @unittest.expectedFailure
     def test_sessions_plural_dispatches(self):
         out = make_agent().handle("/sessions")
         self.assertNotIn("Unknown command", out)
@@ -231,21 +221,15 @@ class CliAudit(unittest.TestCase):
             with mock.patch("sys.stdout"):
                 build_parser().parse_args(["--version"])
         self.assertEqual(ctx.exception.code, 0)
-
-    @unittest.expectedFailure
     def test_every_subcommand_handler_is_reachable_from_main(self):
         gate, handlers = cli_gate_and_handlers()
         self.assertLessEqual(handlers, gate,
                              f"unreachable handlers: {sorted(handlers - gate)}")
-
-    @unittest.expectedFailure
     def test_hermes_cli_subcommand_parity(self):
         gate, handlers = cli_gate_and_handlers()
         have = gate | handlers
         missing = [c for c in HERMES_CLI if c not in have]
         self.assertEqual(missing, [], f"Hermes CLI missing in B3: {missing}")
-
-    @unittest.expectedFailure
     def test_hermes_flag_parity(self):
         from b3_agent.cli import build_parser
         have = set()
