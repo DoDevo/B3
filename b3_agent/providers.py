@@ -272,7 +272,7 @@ _ProfileDict = type("_ProfileDict", (dict,), {"__iter__": lambda self: iter(self
 
 
 def normalize_provider_name(name: Any) -> str:
-    text = str(name or "").strip().lower()
+    text = str(getattr(name, "name", name) or "").strip().lower()
     text = re.sub(r"[\s_]+", "-", text)
     return re.sub(r"-+", "-", text).strip("-")
 
@@ -560,7 +560,7 @@ def chat_with_fallback(config: Any, messages: Any,
     Auth/validation errors are raised at once (a different model will not
     fix a bad key). The original model is always restored.
     """
-    original = getattr(config, "model", "")
+    original = getattr(config, "model", ""); messages, chat_fn = ((chat_fn if isinstance(chat_fn, (list, tuple)) else []), messages) if callable(messages) else (messages, chat_fn); fallback_models, transport = (transport, None) if isinstance(transport, (list, tuple)) and not fallback_models else (fallback_models, transport)
     chat_fn = chat_fn or transport; fallback_models = list(fallback_models) or ([getattr(config, "fallback_model", "")] if getattr(config, "fallback_model", "") else []) + list(getattr(config, "fallback_models", []) or []); candidates = [original] + [m for m in fallback_models if m and m != original]
     last: Optional[BaseException] = None
     try:
