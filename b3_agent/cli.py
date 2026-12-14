@@ -816,7 +816,7 @@ if False:
 # itself before prompting, and failures end with a next step.
 _GROUPED_HELP = """B3 - start here
   b3                     chat (just type; /help inside, /exit to leave)
-  b3 "your question"     one question, then back to your shell
+  b3 --ask "your question"     one question, then back to your shell
   b3 first-run           2-minute guide for a brand-new install
 
 Setup and health
@@ -851,7 +851,7 @@ _FIRST_RUN = """Welcome to B3 - first run in about 2 minutes
 2. Check it worked:  b3 doctor
    Green/ok lines mean you are ready. If a line flags provider, key
    or model, re-run `b3 setup` - it is safe to run again.
-3. Say hello:  b3   (then just type), or one-shot:  b3 "hello"
+3. Say hello:  b3   (then just type), or one-shot:  b3 --ask "hello"
 
 Inside chat: /help lists slash commands, typing / shows suggestions,
 Ctrl+C cancels a reply, /exit or Ctrl+D leaves. Stuck at any point:
@@ -909,7 +909,7 @@ def main(argv=None):
         return 1
     if first == "setup" and not result:
         print("Done. Next: `b3 doctor` to verify, then `b3` to chat")
-        print("(or one-shot: b3 \"hello\"). Change anything later: `b3 setup`.")
+        print("(or one-shot: b3 --ask \"hello\"). Change anything later: `b3 setup`.")
     elif result:
         print("Next step: " + _error_hint(""))
     return result
