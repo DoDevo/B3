@@ -867,11 +867,11 @@ def _sched_update_job(self, job_id, **fields):
 def _sched_trigger_job(self, job_id):
     """Hermes cron run: make a job due now without changing schedule."""
     return self._update(job_id, {'enabled': True,
-        'next_run_at': _iso(datetime.now(timezone.utc))})
+        'next_run_at': _iso(datetime.now())})
 def _sched_pause_job(self, job_id):
-    return self.set_enabled(job_id, False)
+    return self._update(job_id, {'enabled': False})
 def _sched_resume_job(self, job_id):
-    job = self.get_job(job_id)
+    job = self.get(job_id)
     nxt = _iso(next_run(job['schedule'])) if job else None
     return self._update(job_id, {'enabled': True, 'next_run_at': nxt})
 def cron_prompt_with_context(scheduler, job):
@@ -879,7 +879,7 @@ def cron_prompt_with_context(scheduler, job):
     prompt = str(job.get('prompt') or '')
     src_id = job.get('context_from')
     if src_id:
-        src = scheduler.get_job(src_id) or {}
+        src = scheduler.get(src_id) or {}
         last = str(src.get('last_output') or '').strip()
         if last:
             prompt = 'Context from job %s:\n%s\n\n%s' % (src_id, last, prompt)
