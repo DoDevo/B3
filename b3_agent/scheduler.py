@@ -829,3 +829,102 @@ class Scheduler:
         except Exception as exc:
             return self._finish(job, moment, "error", error=str(exc),
                                 missed=missed)
+
+
+# --- Hermes-parity cron fields/operations (original B3 code).
+# Jobs may carry: repeat (max runs), deliver (local|origin|telegram|
+# file:PATH), skills[], model, provider, context_from (job id whose
+# last output is prepended), script + no_agent (run script, deliver
+# stdout verbatim; [SILENT] suppresses), workdir, reasoning_effort,
+# enabled_toolsets[]. Stored on the job dict; runners may honour them.
+CRON_FIELDS = ('repeat', 'deliver', 'skills', 'model', 'provider',
+    'context_from', 'script', 'no_agent', 'workdir', 'reasoning_effort',
+    'enabled_toolsets', 'last_output')
+def validate_cron_fields(fields):
+    out = {}
+    for key, value in dict(fields or {}).items():
+        if key not in CRON_FIELDS:
+            raise ValueError('unknown cron field: %s' % key)
+        if key == 'repeat' and value is not None:
+            value = int(value)
+            if value < 1:
+                raise ValueError('repeat must be >= 1')
+        if key in ('skills', 'enabled_toolsets'):
+            value = [str(v) for v in (value or [])]
+        if key == 'no_agent':
+            value = bool(value)
+        out[key] = value
+    if out.get('no_agent') and not out.get('script'):
+        raise ValueError('no_agent jobs need a script')
+    return out
+def _sched_update_job(self, job_id, **fields):
+    """Hermes cron update: change prompt/schedule/cron fields in place."""
+    cron = {k: fields.pop(k) for k in list(fields) if k in CRON_FIELDS}
+    changes = dict(fields); changes.update(validate_cron_fields(cron))
+    if 'schedule' in changes:
+        changes['next_run_at'] = _iso(next_run(changes['schedule']))
+    return self._update(job_id, changes)
+def _sched_trigger_job(self, job_id):
+    """Hermes cron run: make a job due now without changing schedule."""
+    return self._update(job_id, {'enabled': True,
+        'next_run_at': _iso(datetime.now(timezone.utc))})
+def _sched_pause_job(self, job_id):
+    return self.set_enabled(job_id, False)
+def _sched_resume_job(self, job_id):
+    job = self.get_job(job_id)
+    nxt = _iso(next_run(job['schedule'])) if job else None
+    return self._update(job_id, {'enabled': True, 'next_run_at': nxt})
+def cron_prompt_with_context(scheduler, job):
+    """Prepend context_from job's last output (Hermes job chaining)."""
+    prompt = str(job.get('prompt') or '')
+    src_id = job.get('context_from')
+    if src_id:
+        src = scheduler.get_job(src_id) or {}
+        last = str(src.get('last_output') or '').strip()
+        if last:
+            prompt = 'Context from job %s:\n%s\n\n%s' % (src_id, last, prompt)
+    skills = job.get('skills') or []
+    if skills:
+        prompt = 'Use skills: %s\n\n%s' % (', '.join(skills), prompt)
+    return prompt
+def run_script_job(job, timeout=120):
+    """no_agent mode: run script (argv, no shell), return stdout.
+    Returns None when output is a silence token."""
+    import subprocess as _sp
+    script = str(job.get('script') or '')
+    if not script:
+        raise ValueError('script job has no script')
+    argv = [sys.executable, script] if script.endswith('.py') else [script]
+    proc = _sp.run(argv, cwd=job.get('workdir') or None, timeout=timeout,
+                   capture_output=True, text=True, shell=False)
+    out = (proc.stdout or '').strip()
+    if proc.returncode:
+        out = (out + '\n' + (proc.stderr or '')).strip()
+    if out in ('[SILENT]', 'NO_REPLY') or out.startswith('[SILENT]\n'):
+        return None
+    return out
+def deliver_result(job, text, send_fn=None):
+    """Deliver per job['deliver']: local (default, no-op), file:PATH
+    appends, anything else goes to send_fn(target, text) if given."""
+    if text is None:
+        return 'silent'
+    target = str(job.get('deliver') or 'local')
+    if target == 'local':
+        return 'local'
+    if target.startswith('file:'):
+        with open(target[5:], 'a', encoding='utf-8') as fh:
+            fh.write(str(text) + '\n')
+        return target
+    if send_fn is not None:
+        send_fn(target, text); return target
+    return 'undelivered:' + target
+def repeat_exhausted(job):
+    repeat = job.get('repeat')
+    return bool(repeat) and int(job.get('run_count') or 0) >= int(repeat)
+Scheduler.update_job = _sched_update_job
+Scheduler.trigger_job = _sched_trigger_job
+Scheduler.pause_job = _sched_pause_job
+Scheduler.resume_job = _sched_resume_job
+__all__ = list(globals().get('__all__', [])) + ['CRON_FIELDS',
+    'cron_prompt_with_context', 'deliver_result', 'repeat_exhausted',
+    'run_script_job', 'validate_cron_fields']
