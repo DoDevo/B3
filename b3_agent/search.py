@@ -1,4 +1,4 @@
-"""Session and memory search for B3 (original, stdlib only).
+"""Session and memory search for B3 (adapted from Hermes, renamed for B3; stdlib only).
 
 Indexes ``session.json``, ``sessions/*.json``, sessions in ``state.db``
 and ``memory.json``/profile notes into SQLite FTS5 (escaped LIKE
@@ -6,6 +6,16 @@ fallback). The index rebuilds automatically when sources change.
 Queries support Unicode terms, "quoted phrases", OR, and NOT/-term.
 Hermes search shapes (discovery/scroll/browse) and session export to
 markdown/json/jsonl/html/trace/prompts are provided.
+
+Adapted from NousResearch/hermes-agent tools/session_search_tool.py;
+Hermes names renamed to B3.
+
+MIT License. Copyright (c) 2025 Nous Research. Permission is hereby
+granted, free of charge, to use, copy, modify, merge, publish,
+distribute, sublicense and/or sell copies of the Software, subject to
+including the copyright and permission notices in all copies or
+substantial portions; the Software is provided "AS IS", without
+warranty of any kind. Full text: hermes-agent LICENSE.
 """
 from __future__ import annotations
 
@@ -427,7 +437,10 @@ class SearchIndex:
         if isinstance(kind, int):
             limit, kind = kind, ""
         positive, negative, use_or = _parse_query(query)
-        limit = max(0, min(1000, int(limit)))
+        try:
+            limit = max(0, min(1000, int(limit)))
+        except (TypeError, ValueError):
+            limit = 20
         if not positive or limit == 0:
             return []
         self._ensure_fresh()
