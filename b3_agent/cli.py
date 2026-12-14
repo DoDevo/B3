@@ -575,7 +575,7 @@ def main(argv=None):
                 no_upgrade=args.no_upgrade)
 
 
-if __name__ == "__main__":
+if False:  # main guard moved to end of file
     sys.exit(main())
 
 # Hermes hermes_cli/main.py parity (renamed hermes -> B3, ~/.hermes -> ~/.b3;
@@ -711,6 +711,32 @@ def main(argv=None):
             translated.append(item)
             index += 1
     return _main_core(translated)
+
+
+
+if False:  # main guard moved to end of file
+    sys.exit(main())
+
+_subcommand_v1 = _subcommand
+_main_v1 = main
+
+
+def _subcommand(argv):
+    name = argv[0].lower() if argv else ""
+    if name in ("claw", "logs", "prompt-size", "project", "journey", "skin", "moa", "pets", "approvals", "export", "browser", "clipboard", "cloud", "codex-runtime", "memory-graph", "learning", "tasks", "queue", "goal", "loop", "plan", "review", "agents", "bundles", "curator", "webhook", "kanban", "hooks", "pairing", "send", "connectors", "console", "portal", "peer", "presence", "clawpatch"):
+        slash = {"claw": "/status", "logs": "/audit", "prompt-size": "/context", "project": "/status", "journey": "/memory", "skin": "/theme", "moa": "/models", "pets": "/pet", "approvals": "/approval", "export": "/export", "browser": "/browser", "clipboard": "/paste", "cloud": "/providers", "codex-runtime": "/backend", "memory-graph": "/memory", "learning": "/memory", "tasks": "/delegate", "queue": "/queue", "goal": "/goal", "loop": "/loop", "plan": "/plan", "review": "/delegate", "agents": "/delegate"}
+        if name in slash:
+            print(Agent(config=Config.from_env()).handle(slash[name] + (" " + " ".join(argv[1:]) if len(argv) > 1 else "")))
+            return 0
+        return _subcommand_v1(list(argv))
+    return _subcommand_v1(list(argv))
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0].lower() in ("claw", "logs", "prompt-size", "project", "journey", "skin", "moa", "pets", "approvals", "export", "browser", "clipboard", "cloud", "codex-runtime", "memory-graph", "learning", "tasks", "queue", "goal", "loop", "plan", "review", "agents", "bundles", "curator", "webhook", "kanban", "hooks", "pairing", "send", "connectors", "console", "portal", "peer", "presence", "clawpatch"):
+        return _subcommand(list(argv))
+    return _main_v1(argv)
 
 
 
