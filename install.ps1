@@ -1,9 +1,9 @@
 # B3 installer for Windows (PowerShell).
 # After this one-time install, open a new terminal and type B3.
-# Options: -Setup -SkipSetup -NoCompletions -Repair -Uninstall -Yes
+# Options: -Setup -SkipSetup -NoCompletions -Repair -Uninstall -Yes (-NonInteractive)
 param(
     [switch]$Setup, [switch]$SkipSetup, [switch]$NoCompletions,
-    [switch]$Repair, [switch]$Uninstall, [switch]$Yes
+    [switch]$Repair, [switch]$Uninstall, [Alias("NonInteractive")][switch]$Yes
 )
 $ErrorActionPreference = "Stop"
 $B3Dir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -23,9 +23,9 @@ if ($Uninstall) {
         }
         Set-Content -Path $PROFILE -Value $kept
     }
-    Write-Host "B3 launchers and PowerShell completion removed."
+    $userPath = [Environment]::GetEnvironmentVariable("Path", "User"); if ($userPath) { $keptPath = @($userPath -split ";" | Where-Object { $_ -and $_.TrimEnd("\") -ine $BinDir.TrimEnd("\") }); [Environment]::SetEnvironmentVariable("Path", ($keptPath -join ";"), "User") }; Write-Host "B3 launchers, PATH entry and PowerShell completion removed."
     Write-Host "Your clone ($B3Dir) and B3 data were kept; delete them manually if you want."
-    exit 0
+    return
 }
 if ($Repair) { Write-Host "Repairing B3 launchers, PATH and completion..." }
 
@@ -35,7 +35,7 @@ function Find-Python {
         if ($found) {
             try {
                 $version = & $candidate --version 2>$null
-                if ($version -match "Python 3\.(1[0-9]|[2-9][0-9])") { return $candidate }
+                if ($version -match "Python 3\.(1[0-9]|[2-9][0-9])") { $exe = & $candidate -c "import sys; print(sys.executable)" 2>$null; if ($exe) { return $exe.Trim() }; return $candidate }
                 Write-Host "$candidate is too old ($version); B3 needs Python 3.10+."
             } catch { continue }
         }
@@ -49,7 +49,7 @@ function Refresh-Path {
 function Install-WithWinget($Id, $Label) {
     if (Get-Command winget -ErrorAction SilentlyContinue) {
         Write-Host "$Label not found. Installing $Label with winget ($Id)..."
-        winget install -e --id $Id --accept-source-agreements --accept-package-agreements
+        winget install -e --id $Id --accept-source-agreements --accept-package-agreements; if ($LASTEXITCODE -ne 0) { Write-Host "winget failed to install $Label (exit $LASTEXITCODE)."; return $false }
         Refresh-Path
         return $true
     }
