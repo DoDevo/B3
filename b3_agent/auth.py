@@ -640,3 +640,217 @@ def refresh_token(store, provider="", token_url="", client_id="", client_secret=
 # "AS IS", WITHOUT WARRANTY OF ANY KIND. No Hermes/Nous OAuth client id or
 # secret is reused; Nous Portal for B3 is a static API key from
 # https://portal.nousresearch.com (third-party flow, not Portal OAuth).
+
+# --- Browser authentication (Nous Portal + MiniMax Portal) -----------------
+# B3 modification by MD BIPLOB HOSSAIN. Structure/logic adapted (renamed
+# hermes -> B3, ~/.hermes -> ~/.b3) from Hermes Agent auth files
+# (hermes_cli/auth_constants.py, auth_device_flow.py, auth_nous.py,
+# auth_minimax.py); Nous MIT notice retained above. B3 never impersonates
+# another app's OAuth client: Hermes sends client_id "hermes-cli" to Nous
+# Portal (POST /api/oauth/device/code, scope inference:invoke) and Nous
+# documents no general third-party OAuth, so B3 runs this exact approve-in-
+# browser flow only with an official B3 client id from B3_NOUS_CLIENT_ID.
+# MiniMax Portal OAuth (POST /oauth/code + /oauth/token, PKCE) is likewise
+# run only with B3_MINIMAX_CLIENT_ID; the shared Hermes/OpenClaw portal
+# client id is rejected below and never sent. Without a B3 client id the
+# caller falls back to the honest API-key connect flow; no fake connected.
+NOUS_PORTAL_URL = "https://portal.nousresearch.com"
+NOUS_INFERENCE_URL = "https://inference-api.nousresearch.com/v1"
+NOUS_SCOPE = "inference:invoke"
+NOUS_AUTH_UNAVAILABLE = (
+    "Nous browser authentication needs an official B3 OAuth client id "
+    "(set B3_NOUS_CLIENT_ID). Nous Portal issues its approval URL only to "
+    "Hermes' registered client and offers no general third-party OAuth, "
+    "so B3 will not impersonate Hermes; use a Portal API key instead."
+)
+MINIMAX_SCOPE = "group_id profile model.completion"
+MINIMAX_REGIONS = {
+    "global": ("https://api.minimax.io", "https://api.minimax.io/v1"),
+    "cn": ("https://api.minimaxi.com", "https://api.minimaxi.com/v1"),
+}
+MINIMAX_AUTH_UNAVAILABLE = (
+    "MiniMax browser authentication needs an official B3 OAuth client id "
+    "(set B3_MINIMAX_CLIENT_ID). Hermes/OpenClaw use a shared MiniMax "
+    "Portal client that B3 will not impersonate; use a MiniMax API key "
+    "from https://platform.minimax.io instead. Any free-trial/Coding Plan "
+    "offer is claimed by you on MiniMax's own site, never by B3."
+)
+# Rejected identifiers only (never sent): Hermes' Nous client and the shared
+# MiniMax Portal client used by Hermes/OpenClaw.
+_REJECTED_CLIENT_IDS = {"hermes-cli", "78257093-7e40-4613-99e0-527b14b39113"}
+
+
+def _b3_client_id(env_name, environ=None):
+    env = os.environ if environ is None else environ
+    value = str(env.get(env_name) or "").strip()
+    if value.lower() in _REJECTED_CLIENT_IDS:
+        raise AuthError(
+            env_name + " is another app's OAuth client id; B3 will not "
+            "impersonate Hermes/OpenClaw. Register a B3 client instead."
+        )
+    return value
+
+
+def nous_client_id(environ=None):
+    return _b3_client_id("B3_NOUS_CLIENT_ID", environ)
+
+
+def minimax_client_id(environ=None):
+    return _b3_client_id("B3_MINIMAX_CLIENT_ID", environ)
+
+
+def _poll_token(post, url, data, interval, deadline, sleep):
+    while True:
+        if time.time() >= deadline:
+            raise AuthError("Authentication timed out; run /connect again.")
+        sleep(min(interval, max(0.0, deadline - time.time())))
+        try:
+            token = post(url, data)
+        except AuthError as exc:
+            message = str(exc)
+            if "authorization_pending" in message or '"pending"' in message:
+                continue
+            if "slow_down" in message:
+                interval += 5
+                continue
+            raise
+        if isinstance(token, dict) and token.get("access_token"):
+            return token
+        error = str(token.get("error") or "") if isinstance(token, dict) else ""
+        status = str(token.get("status") or "") if isinstance(token, dict) else ""
+        if error == "authorization_pending" or status == "pending":
+            continue
+        if error == "slow_down":
+            interval += 5
+            continue
+        raise AuthError("Authentication failed: " + (error or status or str(token)))
+
+
+def _show_approval(payload, label, print_fn, open_browser):
+    verify = (payload.get("verification_uri_complete")
+              or payload.get("verification_uri") or "")
+    user_code = str(payload.get("user_code") or "")
+    if print_fn:
+        print_fn(label + " authentication: open this URL and approve:")
+        if verify:
+            print_fn("  " + verify)
+        if user_code:
+            print_fn("  Code: " + user_code)
+        print_fn("Waiting for approval...")
+    if verify and open_browser:
+        try:
+            open_browser(verify) if callable(open_browser) else webbrowser.open(verify)
+        except Exception:
+            pass
+    return verify
+
+
+def _store_auth_token(store, provider, token, extra):
+    store = store or CredentialStore()
+    entry = store_token(store, provider, token)
+    entry.update(extra)
+    store.set(provider, entry)
+    return entry
+
+
+def nous_device_login(store=None, environ=None, opener=None, print_fn=print,
+                      open_browser=True, sleep=time.sleep, timeout=None):
+    """Nous Portal device-code login (approve in browser -> connected).
+
+    Same user-facing function as Hermes, with B3 identity: request a device
+    code, show/open the approval URL + code, poll until approved, store the
+    token in ~/.b3. Requires an official B3 client id (see above)."""
+    client_id = nous_client_id(environ)
+    if not client_id:
+        raise AuthError(NOUS_AUTH_UNAVAILABLE)
+    post = opener or (lambda url, data: _post_form(url, data))
+    payload = post(NOUS_PORTAL_URL + "/api/oauth/device/code",
+                   {"client_id": client_id, "scope": NOUS_SCOPE})
+    if not isinstance(payload, dict) or not payload.get("device_code"):
+        raise AuthError("Nous authentication failed: " + str(payload))
+    _show_approval(payload, "Nous Portal", print_fn, open_browser)
+    interval = max(1.0, float(payload.get("interval") or 5))
+    expires = float(timeout if timeout is not None else payload.get("expires_in") or 900)
+    token = _poll_token(
+        post, NOUS_PORTAL_URL + "/api/oauth/token",
+        {"grant_type": "device_code", "client_id": client_id,
+         "device_code": payload["device_code"]},
+        interval, time.time() + expires, sleep)
+    return _store_auth_token(store, "nous", token, {
+        "auth_method": "oauth_device_code", "base_url": NOUS_INFERENCE_URL})
+
+
+def minimax_device_login(store=None, environ=None, region="global", opener=None,
+                         print_fn=print, open_browser=True, sleep=time.sleep,
+                         timeout=None):
+    """MiniMax Portal OAuth login (approve in browser -> connected).
+
+    Adapted from Hermes auth_minimax.py: PKCE user-code request to
+    POST {oauth_base}/oauth/code, approval URL shown/opened, poll
+    POST {oauth_base}/oauth/token until approved, token stored in ~/.b3
+    with its region/base_url. Requires an official B3 client id."""
+    client_id = minimax_client_id(environ)
+    if not client_id:
+        raise AuthError(MINIMAX_AUTH_UNAVAILABLE)
+    region = str(region or "global").lower()
+    if region not in MINIMAX_REGIONS:
+        raise AuthError("MiniMax region must be 'global' or 'cn'.")
+    oauth_base, inference_base = MINIMAX_REGIONS[region]
+    post = opener or (lambda url, data: _post_form(url, data))
+    verifier = base64.urlsafe_b64encode(os.urandom(32)).decode().rstrip("=")
+    challenge = base64.urlsafe_b64encode(
+        hashlib.sha256(verifier.encode()).digest()).decode().rstrip("=")
+    state = base64.urlsafe_b64encode(os.urandom(16)).decode().rstrip("=")
+    payload = post(oauth_base + "/oauth/code", {
+        "response_type": "code", "client_id": client_id, "scope": MINIMAX_SCOPE,
+        "code_challenge": challenge, "code_challenge_method": "S256",
+        "state": state})
+    if not isinstance(payload, dict) or not payload.get("user_code"):
+        raise AuthError("MiniMax authentication failed: " + str(payload))
+    _show_approval(payload, "MiniMax Portal", print_fn, open_browser)
+    interval = float(payload.get("interval") or 2000)
+    interval = interval / 1000.0 if interval > 100 else max(1.0, interval)
+    expires = float(timeout if timeout is not None
+                    else payload.get("expired_in") or payload.get("expires_in") or 300000)
+    if timeout is None and expires > 10000:
+        expires /= 1000.0
+    token = _poll_token(
+        post, oauth_base + "/oauth/token",
+        {"grant_type": "urn:ietf:params:oauth:grant-type:user_code",
+         "client_id": client_id, "user_code": payload["user_code"],
+         "code_verifier": verifier},
+        interval, time.time() + expires, sleep)
+    if token.get("expires_in") and float(token["expires_in"]) > 10000:
+        token = dict(token, expires_in=float(token["expires_in"]) / 1000.0)
+    return _store_auth_token(store, "minimax", token, {
+        "auth_method": "oauth_device_code", "region": region,
+        "base_url": inference_base})
+
+
+def refresh_provider_token(store, provider, environ=None, opener=None):
+    """Refresh a stored Nous/MiniMax OAuth token; returns updated entry."""
+    store = store or CredentialStore()
+    entry = store.get(provider) or {}
+    refresh = entry.get("refresh_token")
+    if not refresh:
+        raise AuthError("No refresh token stored for " + provider + "; reconnect.")
+    post = opener or (lambda url, data: _post_form(url, data))
+    if provider == "nous":
+        url = NOUS_PORTAL_URL + "/api/oauth/token"
+        client_id = nous_client_id(environ)
+    elif provider == "minimax":
+        oauth_base, _ = MINIMAX_REGIONS.get(entry.get("region") or "global",
+                                            MINIMAX_REGIONS["global"])
+        url = oauth_base + "/oauth/token"
+        client_id = minimax_client_id(environ)
+    else:
+        raise AuthError("Token refresh is not supported for " + provider + ".")
+    if not client_id:
+        raise AuthError("Set the official B3 client id to refresh " + provider + ".")
+    token = post(url, {"grant_type": "refresh_token", "client_id": client_id,
+                       "refresh_token": refresh})
+    if not isinstance(token, dict) or not token.get("access_token"):
+        raise AuthError("Token refresh failed for " + provider + ".")
+    token.setdefault("refresh_token", refresh)
+    extra = {k: entry[k] for k in ("auth_method", "region", "base_url") if k in entry}
+    return _store_auth_token(store, provider, token, extra)
