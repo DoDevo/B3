@@ -408,3 +408,132 @@ class PluginState:
                 if not source.error:
                     source.error = "disabled by the user"
         return sources
+
+
+# --- Hermes-parity plugin consent, install/remove and doctor (original) ---
+import re as _re3
+import shutil as _shutil2
+import time as _time3
+
+HERMES_ENTRY_POINT_GROUP = "hermes_agent.plugins"
+
+
+def parse_plugin_identifier(identifier):
+    text = str(identifier or "").strip()
+    if _re3.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", text):
+        return {"kind": "github", "identifier": text, "repo": text,
+                "name": text.split("/")[1]}
+    if text.startswith(("http://", "https://", "git@")):
+        name = text.rstrip("/").rsplit("/", 1)[-1]
+        return {"kind": "git", "identifier": text, "name": name.removesuffix(".git")}
+    path = Path(text).expanduser()
+    return {"kind": "local", "identifier": text, "name": path.name, "path": str(path)}
+
+
+def manifest_capabilities(manifest):
+    caps = set()
+    if manifest.get("provides_tools"):
+        caps.add("tools.register")
+    if manifest.get("provides_hooks"):
+        caps.add("hooks")
+    if manifest.get("provides_commands"):
+        caps.add("commands")
+    for cap in manifest.get("capabilities") or []:
+        caps.add(cap if cap in CAPABILITIES else cap)
+    return sorted(caps)
+
+
+def consent_prompt_text(manifest):
+    lines = ["Plugin " + manifest.get("name", "?") +
+             (" v" + manifest["version"] if manifest.get("version") else "")]
+    if manifest.get("description"):
+        lines.append(manifest["description"])
+    caps = manifest_capabilities(manifest)
+    lines.append("Requested capabilities: " + (", ".join(caps) if caps else "none declared"))
+    if manifest.get("provides_tools"):
+        lines.append("Tools: " + ", ".join(manifest["provides_tools"]))
+    if manifest.get("provides_hooks"):
+        lines.append("Hooks: " + ", ".join(manifest["provides_hooks"]))
+    if manifest.get("requires_env"):
+        lines.append("Required environment: " + ", ".join(manifest["requires_env"]))
+    lines.append("Plugins run with your user privileges. Enable this plugin?")
+    return "\n".join(lines)
+
+
+def request_plugin_consent(folder, approve_fn=None, approved=False):
+    from .plugins import make_consent_record, read_plugin_manifest
+    manifest = read_plugin_manifest(folder)
+    if not approved:
+        if approve_fn is None or not approve_fn(consent_prompt_text(manifest)):
+            raise PluginError("plugin consent declined: " + manifest["name"])
+    record = make_consent_record(folder, manifest_capabilities(manifest))
+    record["granted_at"] = _time3.time()
+    return record
+
+
+def grant_record_expired(record, max_age_days=365, now=None):
+    granted = record.get("granted_at") if isinstance(record, dict) else None
+    if not granted:
+        return False
+    return (now or _time3.time()) - float(granted) > max_age_days * 86400
+
+
+def install_plugin_local(source_folder, plugins_root, approved=False, approve_fn=None, force=False):
+    from .plugins import plugin_code_digest, read_plugin_manifest, validate_plugin_manifest
+    source = Path(source_folder)
+    manifest = read_plugin_manifest(source)
+    problems = validate_plugin_manifest(manifest)
+    if problems:
+        raise PluginError("; ".join(problems))
+    consent = request_plugin_consent(source, approve_fn=approve_fn, approved=approved)
+    dest = Path(plugins_root) / manifest["name"]
+    if dest.exists() and not force:
+        raise PluginError("plugin already installed: " + manifest["name"])
+    if dest.exists():
+        _shutil2.rmtree(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    _shutil2.copytree(source, dest, ignore=_shutil2.ignore_patterns("__pycache__", ".git"))
+    meta = {"name": manifest["name"], "version": manifest["version"], "source": str(source),
+            "digest": plugin_code_digest(dest), "installed_at": _time3.time(),
+            "consent": consent}
+    (dest / ".b3-plugin.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return {**meta, "path": str(dest)}
+
+
+def update_plugin_local(source_folder, plugins_root, approved=False, approve_fn=None):
+    return install_plugin_local(source_folder, plugins_root, approved=approved,
+                                approve_fn=approve_fn, force=True)
+
+
+def remove_plugin(name, plugins_root, approved=False, approve_fn=None):
+    if not _re3.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", str(name or "")):
+        raise PluginError("invalid plugin name: " + str(name))
+    folder = Path(plugins_root) / name
+    if not folder.is_dir():
+        raise PluginError("plugin not installed: " + name)
+    if not approved and (approve_fn is None or not approve_fn("Remove plugin " + name + "?")):
+        raise PluginError("plugin removal declined: " + name)
+    _shutil2.rmtree(folder)
+    return True
+
+
+def list_installed_plugins(plugins_root):
+    from .plugins import discover_plugins
+    return discover_plugins(user_root=plugins_root)
+
+
+def plugin_doctor(plugins_root, env=None):
+    environ = os.environ if env is None else env
+    rows = []
+    for manifest in list_installed_plugins(plugins_root):
+        missing = [k for k in manifest.get("requires_env") or [] if not environ.get(k)]
+        rows.append({"name": manifest["name"], "kind": manifest.get("kind"),
+                     "source": manifest.get("source"), "enabled": manifest.get("enabled"),
+                     "problems": manifest.get("problems") or [], "missing_env": missing,
+                     "ok": not manifest.get("problems") and not missing})
+    return rows
+
+
+def discover_all_entrypoints():
+    from .plugins import discover_entrypoint_plugins
+    return discover_entrypoint_plugins(groups=(ENTRY_POINT_GROUP, HERMES_ENTRY_POINT_GROUP))
