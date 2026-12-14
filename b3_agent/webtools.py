@@ -24,7 +24,9 @@ import json
 import mimetypes
 import os
 import re
+# Adapted from Hermes (NousResearch/hermes-agent), renamed for B3; MIT, see LICENSE.
 import socket
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -34,6 +36,7 @@ from pathlib import Path
 
 USER_AGENT = "B3-webtools/1.0 (+https://github.com/DoDevo/B3)"
 DEFAULT_TIMEOUT = 20
+DNS_TIMEOUT = 5  # urlopen timeout does not bound getaddrinfo (Hermes); bound DNS so macOS cannot hang
 MAX_TIMEOUT = 120
 DEFAULT_MAX_BYTES = 512_000
 MAX_MAX_BYTES = 4_000_000
@@ -166,6 +169,24 @@ def html_to_text(html):
 # URL safety and bounded HTTP
 # ---------------------------------------------------------------------------
 
+def _resolve_bounded(host):
+    # Daemon thread + join timeout: a stuck macOS resolver cannot hang caller/tests.
+    box = {}
+    def run():
+        try:
+            box["infos"] = socket.getaddrinfo(host, None)
+        except BaseException as exc:  # surfaced below as OSError path
+            box["error"] = exc
+    worker = threading.Thread(target=run, daemon=True, name="b3-dns")
+    worker.start()
+    worker.join(DNS_TIMEOUT)
+    if worker.is_alive():
+        raise TimeoutError(f"DNS resolution timed out for {host}")
+    if "error" in box:
+        raise box["error"]
+    return box.get("infos") or []
+
+
 def _address_is_public(host):
     """True when every address ``host`` resolves to is a public one."""
     try:
@@ -175,10 +196,10 @@ def _address_is_public(host):
     if literal is not None:
         return literal.is_global
     lowered = host.lower().rstrip(".")
-    if lowered in ("localhost",) or lowered.endswith((".localhost", ".local", ".internal")):
+    if lowered in ("localhost",) or lowered.endswith((".localhost", ".local", ".internal", ".example", ".invalid", ".test")):
         return False
     try:
-        infos = socket.getaddrinfo(host, None)
+        infos = _resolve_bounded(host)
     except OSError:
         return False
     if not infos:
