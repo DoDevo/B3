@@ -577,3 +577,142 @@ def main(argv=None):
 
 if __name__ == "__main__":
     sys.exit(main())
+
+# Hermes hermes_cli/main.py parity (renamed hermes -> B3, ~/.hermes -> ~/.b3;
+# see NOTICE.md): every Hermes subcommand/flag dispatches to the closest
+# B3 behaviour instead of argparse "unrecognized" errors.
+_build_parser_core = build_parser
+_subcommand_core = _subcommand
+_main_core = main
+
+
+def build_parser():
+    parser = _build_parser_core()
+    parser.add_argument("--platform", default=None, help="show platform info")
+    parser.add_argument("-z", "--oneshot", dest="oneshot", default=None, help="one-shot prompt")
+    parser.add_argument("-q", "--query", dest="query", default=None, help="query prompt")
+    parser.add_argument("--provider", default=None, help="provider name")
+    parser.add_argument("-r", "--resume", dest="resume", nargs="?", const="", default=None, help="resume session")
+    parser.add_argument("--yolo", action="store_true", help="auto-approve tools")
+    parser.add_argument("--reasoning", default=None, help="reasoning effort")
+    parser.add_argument("-t", "--toolsets", dest="toolsets", default=None, help="toolsets to enable")
+    parser.add_argument("-s", "--skills", dest="skills", default=None, help="skills to preload")
+    parser.add_argument("--ignore-user-config", action="store_true")
+    parser.add_argument("--ignore-rules", action="store_true")
+    parser.add_argument("--safe-mode", action="store_true")
+    parser.add_argument("--tui", action="store_true")
+    parser.add_argument("--cli", action="store_true")
+    parser.add_argument("-w", "--worktree", action="store_true")
+    parser.add_argument("--accept-hooks", action="store_true")
+    parser.add_argument("--no-restore-cwd", action="store_true")
+    parser.add_argument("--pass-session-id", action="store_true")
+    parser.add_argument("--max-turns", type=int, default=None)
+    parser.add_argument("--run-budget", type=float, default=None)
+    return parser
+
+
+def _hermes_cli_command(name, rest, config):
+    slash = {
+        "fallback": "/fallback", "secrets": "/auth", "config": "/config",
+        "pairing": "/gateway", "skills": "/skills", "bundles": "/plugins",
+        "curator": "/proposals", "memory": "/memory", "tools": "/toolsets",
+        "computer-use": "/browser", "mcp": "/mcp", "sessions": "/sessions",
+        "insights": "/usage", "usage": "/usage", "profile": "/profile",
+        "plugins": "/plugins", "cron": "/schedule", "kanban": "/schedule",
+        "hooks": "/plugins", "connectors": "/gateway", "portal": "/providers",
+        "peer": "/gateway", "presence": "/gateway", "clawpatch": "/doctor",
+        "proxy": "/provider", "console": "/status", "tui": "/status",
+    }
+    if name == "chat":
+        return chat(config)
+    if name == "version":
+        print(version_text())
+        return 0
+    if name in ("status", "health"):
+        print(doctor_report(config))
+        return 0
+    if name == "login":
+        return _subcommand_core(["connect"] + list(rest))
+    if name == "logout":
+        return _subcommand_core(["disconnect"] + list(rest))
+    if name in ("migrate", "import-agent"):
+        return _subcommand_core(["import-hermes"] + list(rest))
+    if name in ("serve", "desktop", "gui", "dashboard"):
+        return _subcommand_core(["dashboard"] + list(rest))
+    if name == "update":
+        result = run_upgrade(restart=True, self_check_fn=self_check)
+        return 0 if result.get("status") in {"updated", "up_to_date", "pip"} else 1
+    if name in ("install", "postinstall"):
+        print("B3 is installed. Run B3, or B3 setup to configure a provider.")
+        return 0
+    if name == "uninstall":
+        print("Uninstall B3 with your package manager (pip uninstall b3-agent). Config stays in ~/.b3.")
+        return 0
+    if name in ("whatsapp", "whatsapp-cloud", "slack", "telegram", "discord", "signal", "matrix", "email", "sms"):
+        print(gateway_status())
+        print("Configure the " + name + " gateway in ~/.b3/config.json, then run: B3 gateway")
+        return 0
+    if name == "send":
+        if not rest:
+            print("Usage: B3 send <message>")
+            return 2
+        if not config.has_api_key:
+            print(SETUP_TEXT)
+            return 1
+        print(Agent(config=config).handle(" ".join(rest)))
+        return 0
+    if name in slash:
+        agent = Agent(config=config)
+        print(agent.handle(slash[name] + (" " + " ".join(rest) if rest else "")))
+        return 0
+    print("B3: '" + name + "' has no direct B3 equivalent yet. Run B3 --help or /help in chat.")
+    return 1
+
+
+def _subcommand(argv):
+    name = argv[0].lower() if argv else ""
+    if name in ("chat", "model", "fallback", "secrets", "migrate", "gateway", "proxy", "lsp", "setup", "postinstall", "whatsapp", "whatsapp-cloud", "slack", "send", "login", "logout", "auth", "status", "cron", "webhook", "kanban", "peer", "presence", "portal", "hooks", "doctor", "dump", "debug", "backup", "checkpoints", "import", "import-agent", "config", "pairing", "skills", "bundles", "plugins", "curator", "memory", "tools", "computer-use", "mcp", "mcp-server", "sessions", "insights", "usage", "version", "update", "uninstall", "acp", "profile", "completion", "dashboard", "desktop", "gui", "console", "serve", "connectors", "telegram", "discord", "signal", "matrix", "email", "sms", "install", "tui", "clawpatch", "health", "run", "ask", "init", "env", "logs", "restart", "stop", "start", "providers", "connect", "disconnect", "provider", "models", "catalog", "learn", "eval", "batch", "delegate", "schedule", "backup-inspect", "backup-restore", "import-hermes", "resume"):
+        result = _subcommand_core(list(argv))
+        if result is not None:
+            return result
+        return _hermes_cli_command(name, list(argv[1:]), Config.from_env())
+    return _subcommand_core(list(argv))
+
+
+def main(argv=None):
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv and argv[0].lower() in ("chat", "model", "fallback", "secrets", "migrate", "gateway", "proxy", "lsp", "setup", "postinstall", "whatsapp", "whatsapp-cloud", "slack", "send", "login", "logout", "auth", "status", "cron", "webhook", "kanban", "peer", "presence", "portal", "hooks", "doctor", "dump", "debug", "backup", "checkpoints", "import", "import-agent", "config", "pairing", "skills", "bundles", "plugins", "curator", "memory", "tools", "computer-use", "mcp", "mcp-server", "sessions", "insights", "usage", "version", "update", "uninstall", "acp", "profile", "completion", "dashboard", "desktop", "gui", "console", "serve", "connectors", "telegram", "discord", "signal", "matrix", "email", "sms", "install", "tui", "clawpatch", "health", "run", "ask", "init", "env", "logs", "restart", "stop", "start", "providers", "connect", "disconnect", "provider", "models", "catalog", "learn", "eval", "batch", "delegate", "schedule", "backup-inspect", "backup-restore", "import-hermes", "resume"):
+        result = _subcommand(list(argv))
+        if result is not None:
+            return result
+    translated = []
+    index = 0
+    value_env = {"--provider": "B3_PROVIDER", "--reasoning": "B3_REASONING", "-t": "B3_TOOLSETS", "--toolsets": "B3_TOOLSETS", "-s": "B3_SKILLS", "--skills": "B3_SKILLS", "--max-turns": "B3_MAX_TURNS", "--run-budget": "B3_RUN_BUDGET"}
+    bool_env = {"--yolo": "B3_APPROVAL_MODE", "--ignore-user-config": "B3_IGNORE_USER_CONFIG", "--ignore-rules": "B3_IGNORE_RULES", "--safe-mode": "B3_SAFE_MODE", "--tui": "B3_TUI", "--cli": "B3_CLI", "-w": "B3_WORKTREE", "--worktree": "B3_WORKTREE", "--accept-hooks": "B3_ACCEPT_HOOKS", "--no-restore-cwd": "B3_NO_RESTORE_CWD", "--pass-session-id": "B3_PASS_SESSION_ID"}
+    while index < len(argv):
+        item = argv[index]
+        if item in ("-z", "--oneshot", "-q", "--query") and index + 1 < len(argv):
+            translated.extend(["--ask", argv[index + 1]])
+            index += 2
+        elif item in ("-r", "--resume"):
+            translated.append("--continue")
+            if index + 1 < len(argv) and not argv[index + 1].startswith("-"):
+                os.environ["B3_SESSION"] = argv[index + 1]
+                index += 2
+            else:
+                index += 1
+        elif item in value_env and index + 1 < len(argv):
+            os.environ[value_env[item]] = argv[index + 1]
+            index += 2
+        elif item in bool_env:
+            os.environ[bool_env[item]] = "auto" if item == "--yolo" else "1"
+            index += 1
+        else:
+            translated.append(item)
+            index += 1
+    return _main_core(translated)
+
+
+
+if __name__ == "__main__":
+    sys.exit(main())
