@@ -518,3 +518,17 @@ def handle_advanced(agent, raw, argument=""):
     if argument and " " not in text:
         text = text + " " + str(argument)
     return _handle_advanced_v2(agent, text)
+
+
+_original_advanced_core = _handle_advanced_core
+
+
+def _advanced_core_adapter(agent, raw, argument=""):
+    text = (raw or "").strip()
+    if argument and " " not in text:
+        return _original_advanced_core(agent, text, str(argument))
+    parts = text.split(None, 1)
+    return _original_advanced_core(agent, parts[0] if parts else "", parts[1] if len(parts) > 1 else "")
+
+
+_handle_advanced_core = _advanced_core_adapter
