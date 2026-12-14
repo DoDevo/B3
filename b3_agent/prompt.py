@@ -33,7 +33,10 @@ import os
 import sys
 from typing import List, Optional, Sequence, Tuple, Union
 
-from .agent import COMMANDS
+# Popup suggestions use the canonical core list, not the full COMMANDS
+# registry (aliases/advanced stay in /help and dispatch). Adapted from
+# Hermes Agent (MIT License; see NOTICE.md), renamed for B3.
+from .agent import SLASH_COMMANDS
 from .render import (
     enable_windows_vt,
     strip_ansi,
@@ -63,7 +66,7 @@ def _display_name(name: str) -> str:
     return name if name.startswith("/") else "/" + name.lstrip("/")
 
 
-def filter_commands(text: str, commands: Sequence[Command] = COMMANDS) -> List[Command]:
+def filter_commands(text: str, commands: Sequence[Command] = SLASH_COMMANDS) -> List[Command]:
     """Commands matching a ``/prefix`` being typed (case-insensitive).
 
     Only a slash at the very start with no space or newline yet opens
@@ -86,7 +89,7 @@ def filter_commands(text: str, commands: Sequence[Command] = COMMANDS) -> List[C
 
 
 def complete(text: str, selected: int = 0,
-             commands: Sequence[Command] = COMMANDS) -> str:
+             commands: Sequence[Command] = SLASH_COMMANDS) -> str:
     """Complete ``text`` to the selected matching command, if any."""
     matches = filter_commands(text, commands)
     if not matches:
@@ -95,7 +98,7 @@ def complete(text: str, selected: int = 0,
 
 
 def suggestion_lines(text: str, selected: int = 0,
-                     commands: Sequence[Command] = COMMANDS,
+                     commands: Sequence[Command] = SLASH_COMMANDS,
                      limit: int = 8, width: Optional[int] = None,
                      marker: str = "❯") -> List[str]:
     """Popup rows for ``text``; the window always shows the selection.
@@ -137,7 +140,7 @@ class LineEditor:
     ``"up"``, ``"ctrl-c"``, ``"ctrl-d"``, ``"alt-enter"``.
     """
 
-    def __init__(self, commands: Sequence[Command] = COMMANDS,
+    def __init__(self, commands: Sequence[Command] = SLASH_COMMANDS,
                  history: Optional[List[str]] = None):
         self.commands = commands
         self.history = history if history is not None else []
@@ -428,7 +431,7 @@ def _layout(label: str, buffer: str, cursor: int, width: int):
 class Prompt:
     """Reads one (possibly multi-line) message from the terminal."""
 
-    def __init__(self, commands: Sequence[Command] = COMMANDS,
+    def __init__(self, commands: Sequence[Command] = SLASH_COMMANDS,
                  history: Optional[List[str]] = None,
                  color: Optional[bool] = None):
         self.commands = commands
