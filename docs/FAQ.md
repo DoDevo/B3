@@ -141,3 +141,21 @@ export`) so you can roll back your data as well as the code. See
 
 Follow `SECURITY.md` in the repository root. Do not open a public
 issue containing a live credential or an unpatched exploit.
+
+## I just installed B3. What do I do first?
+
+Run `b3 first-run` for a 2-minute guide, or go straight to:
+
+1. `b3 setup` - choose a provider and model. Press Enter to accept
+   each default in [brackets]. Local needs no API key; a cloud key is
+   typed hidden and never printed. Safe to re-run any time.
+2. `b3 doctor` - verify config, key and connection. If a line flags
+   provider, key or model, re-run `b3 setup`.
+3. `b3` to chat (just type; `/help` lists slash commands, typing `/`
+   shows suggestions, Ctrl+C cancels, `/exit` leaves), or one-shot
+   with `b3 --ask "hello"`.
+
+`b3 help` groups commands into Start here / Setup and health /
+Everyday / Inside chat. When a command fails, B3 prints a
+"Next step:" hint - usually `b3 doctor` first, then `b3 setup` if
+it flags provider, key or model.
