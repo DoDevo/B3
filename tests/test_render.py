@@ -255,3 +255,230 @@ class MessageTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+from b3_agent.prompt import (
+    LineEditor, complete, decode_csi, decode_windows_key,
+    filter_commands, suggestion_lines,
+)
+from b3_agent.render import StreamRenderer, format_elapsed, supports_unicode
+
+
+class ColourDecisionTests(unittest.TestCase):
+    def test_force_color_zero_and_clicolor_zero_disable(self):
+        self.assertFalse(supports_color(FakeStream(True), {"FORCE_COLOR": "0"}))
+        self.assertFalse(supports_color(FakeStream(True), {"CLICOLOR_FORCE": "false"}))
+        self.assertFalse(supports_color(FakeStream(True), {"CLICOLOR": "0"}))
+        self.assertFalse(supports_color(FakeStream(True), {"NO_COLOR": "", "FORCE_COLOR": "1"}))
+    def test_unicode_decision(self):
+        self.assertTrue(supports_unicode(FakeStream(True), {}))
+        self.assertFalse(supports_unicode(FakeStream(True), {"B3_ASCII": "1"}))
+        self.assertFalse(supports_unicode(FakeStream(True), {"TERM": "dumb"}))
+        legacy = FakeStream(True, encoding="cp1252")
+        self.assertFalse(supports_unicode(legacy, {}))
+        self.assertTrue(supports_unicode(legacy, {"WT_SESSION": "1"}))
+    def test_elapsed_hours_and_token_promotion(self):
+        self.assertEqual(format_elapsed(3661), "1h 01m")
+        self.assertEqual(format_elapsed(-5), "0.0s")
+        self.assertEqual(format_tokens(999950), "1.0M")
+        self.assertEqual(format_tokens(-1), "0")
+
+
+class RendererParityTests(unittest.TestCase):
+    def test_banner_version_prefix_and_hints(self):
+        text = plain().banner(version="v1.2.3", model="m", width=60)
+        self.assertIn("B3 v1.2.3", text)
+        self.assertNotIn("vv1", text)
+        self.assertIn("/ commands", text)
+        self.assertIn("Enter send", text)
+    def test_status_line_from_config_object(self):
+        class Config:
+            model = "m1"
+            provider = "p1"
+            device = "laptop"
+            context_used = 50000
+            context_limit = 100000
+        line = plain().status_line(Config(), width=80)
+        self.assertIn("ready", line)
+        self.assertIn("m1", line)
+        self.assertIn("50%", line)
+    def test_footer_hints_include_tab_esc_and_ctrl_d_when_wide(self):
+        hints = plain().footer_hints(width=120)
+        self.assertIn("Tab complete", hints)
+        self.assertIn("Esc close", hints)
+        self.assertIn("Ctrl+D exit", hints)
+        self.assertIn("Ctrl+J newline", hints)
+    def test_suggestions_window_contains_selection(self):
+        items = [(f"/cmd{i}", f"does {i}") for i in range(20)]
+        rows = plain().suggestions(items, selected=15, max_rows=5).splitlines()
+        self.assertTrue(any(row.startswith("> /cmd15") for row in rows))
+        self.assertIn("+15 more", rows[-1])
+    def test_input_box_multiline(self):
+        text = plain().input_box("first\nsecond", width=40)
+        self.assertIn("first", text)
+        self.assertIn("second", text)
+    def test_truncate_ansi_closes_colour(self):
+        text = truncate(ESC + "[31mabcdef" + ESC + "[0m", 5)
+        self.assertLessEqual(visible_width(text), 5)
+        self.assertTrue(text.endswith(ESC + "[0m"))
+    def test_strip_ansi_osc_hyperlink(self):
+        link = ESC + "]8;;https://example.com" + chr(7) + "text" + ESC + "]8;;" + chr(7)
+        self.assertEqual(strip_ansi(link), "text")
+
+
+class MarkdownParityTests(unittest.TestCase):
+    def test_numbered_task_table_link_and_italic(self):
+        text = plain().markdown("1. first\n2. second\n- [x] done\n- [ ] todo\nsee [docs](https://example.com) and *soft* ~~old~~\n\n| Name | Value |\n| --- | --- |\n| a | b |", width=60)
+        self.assertIn("1. first", text)
+        self.assertIn("[x] done", text)
+        self.assertIn("[ ] todo", text)
+        self.assertIn("docs (https://example.com)", text)
+        self.assertIn("soft", text)
+        self.assertNotIn("~~", text)
+        self.assertIn("Name | Value", text)
+        self.assertIn("a | b", text)
+    def test_tilde_fence_and_code_span_protection(self):
+        text = plain().markdown("~~~py\nprint(2)\n~~~\nuse `**literal**`", width=60)
+        self.assertIn("print(2)", text)
+        self.assertIn("**literal**", text)
+    def test_nested_bullet_indents(self):
+        text = plain().markdown("- top\n  - nested", width=60)
+        self.assertIn("  - nested", text)
+
+
+class StreamingTests(unittest.TestCase):
+    def test_partial_lines_wait_for_newline(self):
+        stream = StreamRenderer(plain())
+        self.assertEqual(stream.feed("hel"), "")
+        self.assertEqual(stream.feed("lo\nwor"), "hello\n")
+        self.assertEqual(stream.flush(), "wor\n")
+    def test_fence_and_crlf_split_across_chunks(self):
+        stream = StreamRenderer(plain())
+        out = stream.feed("```py\r")
+        out += stream.feed("\nprint(1)\n``")
+        out += stream.feed("`\ndone\n")
+        self.assertIn("print(1)", out)
+        self.assertIn("done", out)
+        self.assertNotIn("```", out)
+
+
+COMMANDS_FOR_TEST = [("/help", "show help"), ("/model", "choose model"), ("/models", "list models"), ("/quit", "exit")]
+
+
+def editor_with(text="", history=None):
+    editor = LineEditor(COMMANDS_FOR_TEST, history if history is not None else [])
+    for char in text:
+        editor.handle(char)
+    return editor
+
+
+class SlashPopupTests(unittest.TestCase):
+    def test_filter_case_insensitive_and_stops_at_arguments(self):
+        self.assertEqual([n for n, _ in filter_commands("/MO", COMMANDS_FOR_TEST)], ["/model", "/models"])
+        self.assertEqual(filter_commands("/model gpt", COMMANDS_FOR_TEST), [])
+        self.assertEqual(filter_commands("hello", COMMANDS_FOR_TEST), [])
+    def test_tab_completes_highlighted(self):
+        editor = editor_with("/mo")
+        editor.handle("down")
+        editor.handle("tab")
+        self.assertEqual(editor.buffer, "/models")
+    def test_enter_runs_highlighted_prefix(self):
+        editor = editor_with("/mo")
+        editor.handle("down")
+        self.assertEqual(editor.handle("enter"), "submit")
+        self.assertEqual(editor.buffer, "/models")
+    def test_enter_runs_exact_command_as_typed(self):
+        editor = editor_with("/model")
+        editor.handle("down")
+        editor.handle("enter")
+        self.assertEqual(editor.buffer, "/model")
+    def test_esc_closes_popup_then_enter_runs_typed_text(self):
+        editor = editor_with("/mo")
+        editor.handle("esc")
+        self.assertEqual(editor.matches, [])
+        editor.handle("enter")
+        self.assertEqual(editor.buffer, "/mo")
+    def test_second_esc_clears_line(self):
+        editor = editor_with("/mo")
+        editor.handle("esc")
+        editor.handle("esc")
+        self.assertEqual(editor.buffer, "")
+    def test_arrows_wrap_and_shift_tab_moves_up(self):
+        editor = editor_with("/")
+        editor.handle("up")
+        self.assertEqual(editor.selected, 3)
+        editor.handle("shift-tab")
+        self.assertEqual(editor.selected, 2)
+    def test_suggestion_lines_window_and_width(self):
+        commands = [(f"/cmd{i}", "x" * 40) for i in range(20)]
+        lines = suggestion_lines("/cmd", 15, commands, limit=5, width=30)
+        self.assertTrue(any(line.startswith("❯ /cmd15") for line in lines))
+        self.assertIn("+15 more", lines[-1])
+        for line in lines:
+            self.assertLessEqual(visible_width(line), 29)
+    def test_complete_unknown_text_unchanged(self):
+        self.assertEqual(complete("hello", 0, COMMANDS_FOR_TEST), "hello")
+
+
+class LineEditorTests(unittest.TestCase):
+    def test_ctrl_c_cancels_and_ctrl_d_eof(self):
+        editor = editor_with("draft")
+        self.assertEqual(editor.handle("ctrl-c"), "cancel")
+        self.assertEqual(editor.buffer, "")
+        self.assertEqual(editor.handle("ctrl-d"), "eof")
+    def test_ctrl_d_deletes_under_cursor(self):
+        editor = editor_with("abc")
+        editor.handle("home")
+        self.assertIsNone(editor.handle("ctrl-d"))
+        self.assertEqual(editor.buffer, "bc")
+    def test_history_preserves_draft(self):
+        editor = editor_with("draft", history=["first", "second"])
+        editor.handle("up")
+        self.assertEqual(editor.buffer, "second")
+        editor.handle("up")
+        self.assertEqual(editor.buffer, "first")
+        editor.handle("down")
+        editor.handle("down")
+        self.assertEqual(editor.buffer, "draft")
+    def test_word_and_line_editing(self):
+        editor = editor_with("hello wide world")
+        editor.handle("ctrl-w")
+        self.assertEqual(editor.buffer, "hello wide ")
+        editor.handle("ctrl-left")
+        self.assertEqual(editor.cursor, 6)
+        editor.handle("ctrl-u")
+        self.assertEqual(editor.buffer, "wide ")
+        editor.handle("ctrl-a")
+        editor.handle("ctrl-k")
+        self.assertEqual(editor.buffer, "")
+    def test_multiline_and_paste(self):
+        editor = editor_with("one")
+        editor.handle("ctrl-j")
+        for char in "two":
+            editor.handle(char)
+        self.assertEqual(editor.buffer, "one\ntwo")
+        editor.handle(("paste", "\nthree\r\nfour"))
+        self.assertEqual(editor.buffer, "one\ntwo\nthree\nfour")
+    def test_submit_records_history_once(self):
+        history = []
+        editor = editor_with("hello", history=history)
+        editor.handle("enter")
+        self.assertEqual(history, ["hello"])
+
+
+class KeyDecodingTests(unittest.TestCase):
+    def test_csi_sequences(self):
+        self.assertEqual(decode_csi("", "A"), "up")
+        self.assertEqual(decode_csi("3", "~"), "delete")
+        self.assertEqual(decode_csi("1", "~"), "home")
+        self.assertEqual(decode_csi("4", "~"), "end")
+        self.assertEqual(decode_csi("1;5", "C"), "ctrl-right")
+        self.assertEqual(decode_csi("", "Z"), "shift-tab")
+        self.assertEqual(decode_csi("200", "~"), "paste-start")
+        self.assertEqual(decode_csi("13;2", "u"), "shift-enter")
+    def test_windows_keys(self):
+        self.assertEqual(decode_windows_key(chr(0), "H"), "up")
+        self.assertEqual(decode_windows_key(chr(224), "S"), "delete")
+        self.assertEqual(decode_windows_key(chr(27)), "esc")
+        self.assertEqual(decode_windows_key(chr(1)), "ctrl-a")
+        self.assertEqual(decode_windows_key(chr(10)), "ctrl-j")
