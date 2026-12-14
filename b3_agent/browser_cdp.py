@@ -521,3 +521,57 @@ TOOL_SPECS = [
          "selector": {"type": "string"}, "text": {"type": "string"}},
          "required": ["action"]}},
 ]
+
+
+# --- Lane 7 parity: Hermes browser_scroll/back/get_images/wait over CDP (original B3 code) ---
+def _cdp_scroll(self, direction="down", amount=600, approve=None):
+    step = int(amount or 600) * (-1 if str(direction).lower() in ("up", "left") else 1)
+    axis = "x" if str(direction).lower() in ("left", "right") else "y"
+    expr = "window.scrollBy(%d, %d); window.scrollY" % (step if axis == "x" else 0, step if axis == "y" else 0)
+    return self.evaluate(expr, approve=approve)
+
+def _cdp_back(self, approve=None):
+    return self.evaluate("history.back(); location.href", approve=approve)
+
+def _cdp_forward(self, approve=None):
+    return self.evaluate("history.forward(); location.href", approve=approve)
+
+def _cdp_reload(self, approve=None):
+    return self.evaluate("location.reload(); location.href", approve=approve)
+
+def _cdp_get_images(self, approve=None):
+    return self.evaluate("Array.from(document.images).map(i => i.currentSrc || i.src)", approve=approve)
+
+def _cdp_wait_for(self, selector=None, text=None, timeout=10, approve=None):
+    deadline = time.time() + max(0.1, min(float(timeout or 10), 60))
+    while time.time() < deadline:
+        if selector:
+            expr = "!!document.querySelector(" + json.dumps(selector) + ")"
+        elif text:
+            expr = "document.body && document.body.innerText.includes(" + json.dumps(text) + ")"
+        else:
+            return {"ok": False, "error": "selector or text required"}
+        result = self.evaluate(expr, approve=approve)
+        value = result.get("value") if isinstance(result, dict) else result
+        if value:
+            return {"ok": True, "found": True, "selector": selector, "text": text}
+        time.sleep(0.25)
+    return {"ok": False, "found": False, "error": "timed out waiting", "selector": selector, "text": text}
+
+def _cdp_select_option(self, selector, value, approve=None):
+    expr = "(() => { const el = document.querySelector(" + json.dumps(selector) + "); if (!el) return false; el.value = " + json.dumps(value) + "; el.dispatchEvent(new Event('change', {bubbles: true})); return el.value; })()"
+    return self.evaluate(expr, approve=approve)
+
+def _cdp_hover(self, selector, approve=None):
+    expr = "(() => { const el = document.querySelector(" + json.dumps(selector) + "); if (!el) return false; el.dispatchEvent(new MouseEvent('mouseover', {bubbles: true})); return true; })()"
+    return self.evaluate(expr, approve=approve)
+
+BrowserSession.scroll = _cdp_scroll
+BrowserSession.back = _cdp_back
+BrowserSession.forward = _cdp_forward
+BrowserSession.reload = _cdp_reload
+BrowserSession.get_images = _cdp_get_images
+BrowserSession.wait_for = _cdp_wait_for
+BrowserSession.select_option = _cdp_select_option
+BrowserSession.hover = _cdp_hover
+CDPSession = BrowserSession
