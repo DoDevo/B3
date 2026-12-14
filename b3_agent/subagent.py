@@ -328,3 +328,62 @@ def subagent_factory(parent: Any, agent_factory: Optional[Callable] = None,
 __all__ = ["BLOCKED_TOOLS", "CancellationToken", "DEFAULT_MAX_STEPS",
            "DEFAULT_SUMMARY_LIMIT", "SubagentResult", "build_task_prompt",
            "delegate", "run_subagent", "subagent_factory", "summarise"]
+
+
+# --- Lane 7 parity: Hermes delegate_task (single + parallel tasks, original B3 code) ---
+MAX_PARALLEL_TASKS = 5
+
+def _delegate_result_dict(result, goal):
+    if hasattr(result, "as_dict"):
+        data = dict(result.as_dict())
+    elif isinstance(result, dict):
+        data = dict(result)
+    else:
+        data = {"result": str(result)}
+    data.setdefault("goal", goal)
+    data.setdefault("summary", data.get("result") or data.get("summary") or "")
+    return data
+
+def _run_delegate_job(job):
+    parent, goal, context, max_steps = job
+    task = goal if not context else goal + "\n\nContext:\n" + str(context)
+    try:
+  try:  
+      return _delegate_result_dict(delegate(parent, task, max_steps=max_steps), goal)
+    except TypeError:
+        return _delegate_result_dict(delegate(parent, task), goal)
+    except Exception as exc:
+        return {"goal": goal, "ok": False, "status": "failed", "summary": "", "error": str(exc)}
+
+def delegate_task(parent, goal=None, tasks=None, context=None, toolsets=None, role="leaf", max_steps=DEFAULT_MAX_STEPS, background=False):
+    """Hermes delegate_task equivalent.
+
+    One ``goal`` runs one child; ``tasks=[{goal, context}, ...]`` runs up to
+    MAX_PARALLEL_TASKS children in parallel. ``role='orchestrator'`` is
+    accepted for Hermes compatibility but children still cannot delegate
+    (BLOCKED_TOOLS), matching B3's safety rule. ``background=True`` returns
+    a handle dict with a ``join`` callable instead of blocking.
+    """
+        jobs = []
+        if tasks:
+            for item in list(tasks)[:MAX_PARALLEL_TASKS]:
+                if isinstance(item, dict):
+                    jobs.append((parent, str(item.get("goal") or item.get("task") or ""), item.get("context") or context, max_steps))
+                else:
+                    jobs.append((parent, str(item), context, max_steps))
+        elif goal:
+            jobs.append((parent, str(goal), context, max_steps))
+            jobs = [job for job in jobs if job[1].strip()]
+            if not jobs:
+                return {"ok": False, "error": "goal or tasks required", "results": []}
+            from concurrent.futures import ThreadPoolExecutor
+            if background:
+                pool = ThreadPoolExecutor(max_workers=len(jobs))
+                futures = [pool.submit(_run_delegate_job, job) for job in jobs]
+                return {"ok": True, "background": True, "count": len(jobs), "role": role, "toolsets": list(toolsets or []), "join": lambda: {"ok": True, "results": [f.result() for f in futures]}}
+            if len(jobs) == 1:
+                results = [_run_delegate_job(jobs[0])]
+            else:
+                with ThreadPoolExecutor(max_workers=len(jobs)) as pool:
+                    results = list(pool.map(_run_delegate_job, jobs))
+            return {"ok": all(r.get("status", "completed") == "completed" or r.get("ok", True) for r in results), "results": results, "count": len(results), "role": role, "toolsets": list(toolsets or [])}
