@@ -525,3 +525,20 @@ def _load(self):
 
 ProfileStore.delete = _delete
 ProfileStore._load = _load
+
+
+# Hermes hermes_cli/profiles.py parity (renamed for B3; see NOTICE.md).
+DEFAULT_PROFILE = "default"
+
+
+def describe(store=None, home=None):
+    if store is not None and hasattr(store, "describe"):
+        try:
+            return store.describe()
+        except TypeError:
+            pass
+    try:
+        current = ProfileStore(home).active() if home else ProfileStore().active()
+    except Exception:
+        current = DEFAULT_PROFILE
+    return "Active profile: " + str(current or DEFAULT_PROFILE)
