@@ -461,7 +461,7 @@ def _subcommand(argv):
         return int(module.main(rest) or 0)
     if name == "doctor":
         from .providers import doctor_report
-        print(doctor_report(config, ping="--ping" in rest))
+        print(doctor_report(config, ping=(lambda cfg: (True, APIClient(cfg).ping())) if "--ping" in rest else None))
         return 0
     if name == "model":
         if rest:
