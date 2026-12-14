@@ -15,7 +15,7 @@ import unittest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
-from b3_agent import is_tool_payload_error, normalize_tool_schema  # noqa: E402
+from b3_agent.agent import is_tool_payload_error, normalize_tool_schema  # noqa: E402
 
 DEFAULT_PARAMS = {"type": "object", "properties": {}}
 
