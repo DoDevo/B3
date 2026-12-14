@@ -481,4 +481,4 @@ class KeyDecodingTests(unittest.TestCase):
         self.assertEqual(decode_windows_key(chr(224), "S"), "delete")
         self.assertEqual(decode_windows_key(chr(27)), "esc")
         self.assertEqual(decode_windows_key(chr(1)), "ctrl-a")
-        self.assertEqual(decode_windows_key(chr(10)), "ctrl-j")
+        self.assertEqual(decode_windows_key(chr(10)), "enter")
