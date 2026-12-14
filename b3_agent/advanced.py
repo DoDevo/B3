@@ -408,3 +408,5 @@ def handle_advanced(agent, raw):
             return "Session title set to: " + arg
         return "Session title: " + str(getattr(agent, "session_title", "(untitled)"))
     return _handle_advanced_core(agent, raw)
+
+ADVANCED_COMMANDS["/resume"] = "resume a session"
