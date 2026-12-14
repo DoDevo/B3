@@ -24,10 +24,10 @@ HERMES_IDS = {
     "actual", "ai-gateway", "alibaba", "alibaba-coding-plan", "anthropic",
     "arcee", "azure-foundry", "bedrock", "commandcode", "custom",
     "deepinfra", "deepseek", "fireworks", "gmi", "huggingface",
-    "kilocode", "kimi-coding", "lmstudio", "meta-ai", "minimax", "nebius",
+    "kilocode", "kimi-coding", "lmstudio", "meta-ai", "minimax", "nebius-token-factory",
     "nous", "novita", "nvidia", "ollama-cloud", "openai-codex",
     "opencode-zen", "openrouter", "qwen-oauth", "router", "stepfun",
-    "tencent", "upstage", "vertex", "xai", "xiaomi", "zai",
+    "tencent-tokenhub", "upstage", "vertex", "xai", "xiaomi", "zai",
 }
 
 
