@@ -79,6 +79,26 @@ class Lane6Tests(unittest.TestCase):
         self.assertEqual(db.prune_sessions(older_than_days=-1), [child])
         db.close()
 
+    def test_search_session_memory_container_and_usage(self):
+        store = MemoryStore(self.root / "memory-container.json")
+        self.assertEqual(len(store), 0)
+        self.assertFalse(store)
+        entry = store.add("B3 remembers tea")
+        self.assertEqual(len(store), 1)
+        self.assertTrue(store)
+        self.assertEqual([item.id for item in store], [entry.id])
+        self.assertTrue(store.forget(entry.id))
+        self.assertEqual(len(store), 0)
+        session = Session(prompt_tokens=3, completion_tokens=4, total_tokens=1)
+        self.assertEqual(session.total_tokens, 7)
+        self.assertIn("total=7", session.usage_text())
+        session.add("user", "hello search")
+        self.assertEqual(len(session), 1)
+        self.assertEqual([m["content"] for m in session], ["hello search"])
+        index = search.SearchIndex(self.root)
+        self.assertEqual(index.search("tea", limit=None), [])
+        self.assertEqual(index.search("tea", limit="bad"), [])
+
     def test_search_freshness_unicode_and_phrase(self):
         (self.root / "session.json").write_text(json.dumps({
             "id": "a1", "title": "Dhaka", "messages": [
