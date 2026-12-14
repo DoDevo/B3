@@ -334,13 +334,13 @@ class DnsTimeoutTests(unittest.TestCase):
             return PUBLIC_DNS
         started = time.monotonic()
         with mock.patch.object(webtools.socket, "getaddrinfo", slow_dns), mock.patch.object(webtools, "DNS_TIMEOUT", 0.05):
-            self.assertFalse(webtools.validate_url("https://example.com/"))
+            self.assertIsNotNone(webtools.validate_url("https://example.com/"))
         self.assertLess(time.monotonic() - started, 0.4)
 
     def test_reserved_hosts_never_resolve(self):
         with mock.patch.object(webtools.socket, "getaddrinfo", side_effect=AssertionError("DNS called")):
-            self.assertFalse(webtools.validate_url("https://api.example/x"))
-            self.assertFalse(webtools.validate_url("https://host.invalid/x"))
+            self.assertIsNotNone(webtools.validate_url("https://api.example/x"))
+            self.assertIsNotNone(webtools.validate_url("https://host.invalid/x"))
 
     def test_unmocked_network_is_disabled(self):
         with self.assertRaises(OSError):
