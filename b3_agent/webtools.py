@@ -957,3 +957,55 @@ def openai_tools(env=None, include_unavailable=False):
         return specs
     ready = availability(env)
     return [spec for spec in specs if ready.get(spec["function"]["name"], False)]
+
+
+# --- Lane 7 parity: Hermes canonical tool names (original B3 code) ---
+def vision_analyze(image_url=None, question=None, *args, **kwargs):
+    """Hermes vision_analyze equivalent (wraps vision_describe)."""
+    if image_url is not None:
+        kwargs.setdefault("image", image_url)
+    if question is not None:
+        kwargs.setdefault("prompt", question)
+    try:
+        return vision_describe(*args, **kwargs)
+    except TypeError:
+        kwargs.pop("prompt", None)
+        return vision_describe(*args, **kwargs)
+
+def video_analyze(video_url=None, question=None, *args, **kwargs):
+    """Hermes video_analyze equivalent (wraps video_describe)."""
+    if video_url is not None:
+        kwargs.setdefault("video", video_url)
+    if question is not None:
+        kwargs.setdefault("prompt", question)
+    try:
+        return video_describe(*args, **kwargs)
+    except TypeError:
+        kwargs.pop("prompt", None)
+        return video_describe(*args, **kwargs)
+
+def x_search(query, limit=5, **kwargs):
+    """Hermes x_search equivalent: needs an X/xAI key; never fabricates results."""
+    import os as _os
+    if not (_os.environ.get("XAI_API_KEY") or _os.environ.get("B3_X_API_KEY")):
+        return {"ok": False, "unavailable": True, "error": "x_search not configured (set XAI_API_KEY)"}
+    return web_search(f"site:x.com {query}", count=limit, **kwargs)
+
+HERMES_WEB_ALIASES = {"vision_analyze": vision_analyze, "video_analyze": video_analyze, "x_search": x_search}
+try:
+    for _set_name, _names in list(TOOLSETS.items()):
+        if _set_name in ("vision", "video", "web"):
+            for _alias in HERMES_WEB_ALIASES:
+                if _alias not in _names:
+                    _names.append(_alias)
+except Exception:
+    pass
+
+try:
+    _HANDLERS.update({
+        "vision_analyze": lambda args, env: vision_analyze(args.get("image_url") or args.get("image"), args.get("question") or args.get("prompt"), env=env),
+        "video_analyze": lambda args, env: video_analyze(args.get("video_url") or args.get("video"), args.get("question") or args.get("prompt"), env=env),
+        "x_search": lambda args, env: x_search(args.get("query") or "", limit=args.get("limit", 5)),
+    })
+except Exception:
+    pass
