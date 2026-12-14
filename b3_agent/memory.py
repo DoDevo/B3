@@ -1,10 +1,20 @@
-"""Long-term memory for B3 (original implementation).
+"""Long-term memory for B3 (adapted from Hermes, renamed for B3).
 
 Hermes-parity model: two bounded targets injected at session start --
 ``memory`` (agent notes, 2,200 chars) and ``user`` (profile, 1,375 chars).
 Writes are deduplicated, security-scanned, and saved atomically as JSON in
 the per-platform data directory. Legacy bare-list files and entries written
 by older importers (including non-integer ids) are repaired on load.
+
+Adapted from NousResearch/hermes-agent tools/memory_tool.py and
+tools/memory_tool_store.py; Hermes names renamed to B3.
+
+MIT License. Copyright (c) 2025 Nous Research. Permission is hereby
+granted, free of charge, to use, copy, modify, merge, publish,
+distribute, sublicense and/or sell copies of the Software, subject to
+including the copyright and permission notices in all copies or
+substantial portions; the Software is provided "AS IS", without
+warranty of any kind. Full text: hermes-agent LICENSE.
 """
 from __future__ import annotations
 
@@ -116,9 +126,18 @@ class MemoryStore:
         for key, value in (limits or {}).items():
             self.limits[normalize_target(key)] = max(0, int(value))
         self.load_error = ""
-        self.entries = self._load(); MemoryStore.__len__ = lambda self: len(self.entries)
+        self.entries = self._load()
         self._snapshot = None
         self.refresh_snapshot()
+
+    def __len__(self):
+        return len(self.entries)
+
+    def __bool__(self):
+        return bool(self.entries)
+
+    def __iter__(self):
+        return iter(list(self.entries))
 
     # -- persistence -----------------------------------------------------
     def _load(self):
