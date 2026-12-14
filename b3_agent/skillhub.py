@@ -728,3 +728,334 @@ def export_skill(name, destination, data_dir=None):
         for path in _skill_files(folder):
             archive.write(path, str(Path(name) / path.relative_to(folder)))
     return str(destination)
+
+
+# --- Hermes-parity identifiers, taps, well-known index, quarantine, bundles ---
+import re as _re2
+import time as _time2
+from urllib.parse import urljoin as _urljoin
+
+OFFICIAL_SKILL_REPOS = {"nousresearch/hermes-agent", "dodevo/b3"}
+
+
+def parse_skill_identifier(identifier):
+    text = str(identifier or "").strip()
+    if not text:
+        raise SkillHubError("empty skill identifier")
+    if text.startswith("well-known:"):
+        rest = text[len("well-known:"):]
+        name = rest.rstrip("/").rsplit("/", 1)[-1]
+        return {"kind": "well-known", "identifier": text, "name": name,
+                "source": rest, "trust": "community"}
+    if text.startswith(("http://", "https://")):
+        name = text.rstrip("/").rsplit("/", 1)[-1]
+        if name == "SKILL.md":
+            name = text.rstrip("/").split("/")[-2]
+        trust = "official" if any(r in text.lower() for r in OFFICIAL_SKILL_REPOS) else "community"
+        return {"kind": "url", "identifier": text, "name": name, "source": text, "trust": trust}
+    if text.startswith("official/"):
+        return {"kind": "official", "identifier": text, "name": text.split("/", 1)[1],
+                "source": "official", "trust": "official"}
+    if "@" in text:
+        repo, _, name = text.partition("@")
+        trust = "official" if repo.lower() in OFFICIAL_SKILL_REPOS else "community"
+        return {"kind": "github", "identifier": text, "name": name, "repo": repo,
+                "source": repo, "trust": trust}
+    parts = [p for p in text.split("/") if p]
+    if len(parts) >= 3:
+        repo = parts[0] + "/" + parts[1]
+        trust = "official" if repo.lower() in OFFICIAL_SKILL_REPOS else "community"
+        return {"kind": "github", "identifier": text, "name": parts[-1], "repo": repo,
+                "path": "/".join(parts[2:-1]), "source": repo, "trust": trust}
+    if len(parts) == 2:
+        return {"kind": "catalog", "identifier": text, "name": parts[1],
+                "source": parts[0], "trust": "community"}
+    return {"kind": "name", "identifier": text, "name": text, "source": "", "trust": "community"}
+
+
+def _taps_file(data_dir=None):
+    return skills_root(data_dir) / ".hub" / "taps.json"
+
+
+def list_taps(data_dir=None):
+    try:
+        data = json.loads(_taps_file(data_dir).read_text(encoding="utf-8"))
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+
+def add_tap(repo, path="skills", trust="community", data_dir=None):
+    repo = str(repo or "").strip().strip("/")
+    if not _re2.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repo):
+        raise SkillHubError("tap repo must be owner/repo: " + repo)
+    if trust not in ("official", "trusted", "community"):
+        raise SkillHubError("tap trust must be official, trusted or community")
+    taps = [t for t in list_taps(data_dir) if t.get("repo") != repo]
+    entry = {"repo": repo, "path": str(path or "skills").strip("/"), "trust": trust,
+             "added_at": _time2.time()}
+    taps.append(entry)
+    target = _taps_file(data_dir)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(taps, indent=2), encoding="utf-8")
+    return entry
+
+
+def remove_tap(repo, data_dir=None):
+    taps = list_taps(data_dir)
+    kept = [t for t in taps if t.get("repo") != repo]
+    target = _taps_file(data_dir)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps(kept, indent=2), encoding="utf-8")
+    return len(taps) - len(kept)
+
+
+def trust_for_source(source, data_dir=None):
+    text = str(source or "").lower()
+    if text in OFFICIAL_SKILL_REPOS or text == "official":
+        return "official"
+    for tap in list_taps(data_dir):
+        if str(tap.get("repo", "")).lower() == text:
+            return tap.get("trust", "community")
+    return "community"
+
+
+def parse_wellknown_index(data, base_url=""):
+    if isinstance(data, (str, bytes)):
+        data = json.loads(data)
+    entries = data.get("skills") if isinstance(data, dict) else data
+    rows = []
+    for entry in entries or []:
+        if not isinstance(entry, dict) or not entry.get("name"):
+            continue
+        files = entry.get("files") or ["SKILL.md"]
+        rows.append({"name": str(entry["name"]),
+                     "description": str(entry.get("description") or ""),
+                     "version": str(entry.get("version") or ""),
+                     "source": "well-known", "kind": "well-known", "trust": "community",
+                     "files": [str(f) for f in files],
+                     "url": _urljoin(base_url, str(entry.get("url") or entry["name"] + "/")) if base_url else str(entry.get("url") or "")})
+    return rows
+
+
+def fetch_wellknown_index(base_url, fetch=None):
+    base = str(base_url).rstrip("/") + "/"
+    index_url = _urljoin(base, ".well-known/skills/index.json")
+    fetcher = fetch or _default_fetch
+    return parse_wellknown_index(fetcher(index_url), base_url=base)
+
+
+def _quarantine_root(data_dir=None):
+    return skills_root(data_dir) / ".quarantine"
+
+
+def quarantine_skill(source_folder, data_dir=None, trust="community", reason=""):
+    from .skill_admin import scan_skill_dir, skill_content_hash
+    source = Path(source_folder)
+    info = validate_skill_dir(source)
+    digest = skill_content_hash(source)[:8]
+    dest = _quarantine_root(data_dir) / (info["name"] + "-" + digest)
+    if dest.exists():
+        shutil.rmtree(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(source, dest)
+    scan = scan_skill_dir(dest, trust=trust)
+    meta = {"name": info["name"], "source": str(source), "trust": trust, "reason": reason,
+            "quarantined_at": _time2.time(), "verdict": scan["verdict"], "score": scan["score"],
+            "findings": scan["findings"]}
+    (dest / ".quarantine.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    return {"name": info["name"], "path": str(dest), "id": dest.name, **meta}
+
+
+def list_quarantine(data_dir=None):
+    root = _quarantine_root(data_dir)
+    rows = []
+    if root.is_dir():
+        for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+            try:
+                meta = json.loads((folder / ".quarantine.json").read_text(encoding="utf-8"))
+            except Exception:
+                meta = {"name": folder.name}
+            rows.append({"id": folder.name, "path": str(folder), **meta})
+    return rows
+
+
+def approve_quarantine(quarantine_id, data_dir=None, force=False):
+    root = skills_root(data_dir)
+    folder = _quarantine_root(data_dir) / str(quarantine_id)
+    if not folder.is_dir():
+        matches = [r for r in list_quarantine(data_dir) if r.get("name") == quarantine_id]
+        if len(matches) != 1:
+            raise SkillHubError("quarantined skill not found: " + str(quarantine_id))
+        folder = Path(matches[0]["path"])
+    meta_file = folder / ".quarantine.json"
+    try:
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+    except Exception:
+        meta = {}
+    if meta.get("verdict") == "dangerous" and not force:
+        raise SkillHubError("quarantined skill scanned dangerous; pass force to approve anyway")
+    info = validate_skill_dir(folder)
+    if meta_file.exists():
+        meta_file.unlink()
+    dest = _place(folder, root, info["name"], force)
+    _record_install(root, info, meta.get("source", "quarantine"), "quarantine")
+    return {"name": info["name"], "path": str(dest), "approved": True}
+
+
+def reject_quarantine(quarantine_id, data_dir=None):
+    folder = _quarantine_root(data_dir) / str(quarantine_id)
+    if not folder.is_dir():
+        raise SkillHubError("quarantined skill not found: " + str(quarantine_id))
+    shutil.rmtree(folder)
+    return True
+
+
+def prune_quarantine(max_age_days=30, data_dir=None, now=None):
+    cutoff = (now or _time2.time()) - max_age_days * 86400
+    removed = []
+    for row in list_quarantine(data_dir):
+        if float(row.get("quarantined_at") or 0) < cutoff:
+            shutil.rmtree(row["path"], ignore_errors=True)
+            removed.append(row["id"])
+    return removed
+
+
+def parse_skill_bundle(text):
+    if isinstance(text, dict):
+        data = text
+    elif str(text).lstrip().startswith("{"):
+        data = json.loads(text)
+    else:
+        data = {"skills": []}
+        in_skills = False
+        for raw in str(text).splitlines():
+            stripped = raw.strip()
+            if stripped.startswith("- ") and in_skills:
+                data["skills"].append(stripped[2:].strip().strip("\"'"))
+            elif ":" in stripped and not raw[:1].isspace():
+                key, _, value = stripped.partition(":")
+                key, value = key.strip(), value.strip().strip("\"'")
+                in_skills = key == "skills"
+                if key == "skills" and value.startswith("["):
+                    data["skills"] = [p.strip().strip("\"'") for p in value.strip("[]").split(",") if p.strip()]
+                elif key != "skills":
+                    data[key] = value
+    skills = [str(s) for s in (data.get("skills") or [])]
+    if not data.get("name") or not skills:
+        raise SkillHubError("bundle needs a name and at least one skill")
+    return {"name": str(data["name"]), "description": str(data.get("description") or ""),
+            "skills": skills, "instruction": str(data.get("instruction") or "")}
+
+
+def bundles_dir(data_dir=None):
+    return skills_root(data_dir).parent / "skill-bundles"
+
+
+def save_bundle(bundle, data_dir=None):
+    parsed = parse_skill_bundle(bundle)
+    folder = bundles_dir(data_dir)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / (parsed["name"] + ".json")
+    target.write_text(json.dumps(parsed, indent=2), encoding="utf-8")
+    return {**parsed, "path": str(target)}
+
+
+def list_bundles(data_dir=None):
+    folder = bundles_dir(data_dir)
+    rows = []
+    if folder.is_dir():
+        for item in sorted(folder.iterdir()):
+            if item.suffix.lower() in (".json", ".yaml", ".yml") and item.is_file():
+                try:
+                    rows.append({**parse_skill_bundle(item.read_text(encoding="utf-8")), "path": str(item)})
+                except Exception:
+                    continue
+    return rows
+
+
+def load_bundle(name, data_dir=None):
+    for row in list_bundles(data_dir):
+        if row["name"] == name:
+            return row
+    raise SkillHubError("bundle not found: " + str(name))
+
+
+def delete_bundle(name, data_dir=None):
+    bundle = load_bundle(name, data_dir=data_dir)
+    Path(bundle["path"]).unlink()
+    return True
+
+
+def render_bundle_invocation(bundle, user_instruction=""):
+    parsed = parse_skill_bundle(bundle)
+    lines = ["Load and follow these skills together: " + ", ".join(parsed["skills"]) + "."]
+    if parsed["instruction"]:
+        lines.append(parsed["instruction"])
+    if user_instruction:
+        lines.append(str(user_instruction))
+    return "\n".join(lines)
+
+
+def install_bundle(bundle, data_dir=None, approved=False, approve_fn=None, installer=None):
+    parsed = parse_skill_bundle(bundle)
+    install = installer or (lambda ident: install_skill(ident, data_dir=data_dir,
+                                                       approved=approved, approve_fn=approve_fn))
+    results = []
+    for identifier in parsed["skills"]:
+        try:
+            results.append({"identifier": identifier, "ok": True, "result": install(identifier)})
+        except Exception as exc:
+            results.append({"identifier": identifier, "ok": False, "error": str(exc)})
+    return {"bundle": parsed["name"], "results": results,
+            "installed": sum(1 for r in results if r["ok"])}
+
+
+def _lock_file(data_dir=None):
+    return skills_root(data_dir) / ".hub" / "lock.json"
+
+
+def write_hub_lock(data_dir=None):
+    from .skill_admin import skill_content_hash
+    root = skills_root(data_dir)
+    entries = {}
+    for row in list_installed(data_dir=data_dir):
+        folder = root / row["name"]
+        if folder.is_dir():
+            entries[row["name"]] = {"source": row.get("source", ""), "kind": row.get("kind", ""),
+                                    "version": row.get("version", ""),
+                                    "content_hash": skill_content_hash(folder)}
+    target = _lock_file(data_dir)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(json.dumps({"version": 1, "skills": entries}, indent=2, sort_keys=True), encoding="utf-8")
+    return entries
+
+
+def read_hub_lock(data_dir=None):
+    try:
+        data = json.loads(_lock_file(data_dir).read_text(encoding="utf-8"))
+        return data.get("skills", {}) if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+def audit_installed(data_dir=None):
+    from .skill_admin import audit_skills
+    return audit_skills(skills_root(data_dir), lock=read_hub_lock(data_dir))
+
+
+def search_catalog(query, catalog, source=None):
+    rows = search_available(query, catalog=catalog)
+    if source:
+        rows = [r for r in rows if str(r.get("source", "")).lower() == str(source).lower()]
+    return rows
+
+
+__all__ += ["search_available", "inspect_skill", "set_enabled", "check_updates",
+            "install_local", "export_skill", "parse_skill_identifier", "list_taps",
+            "add_tap", "remove_tap", "trust_for_source", "parse_wellknown_index",
+            "fetch_wellknown_index", "quarantine_skill", "list_quarantine",
+            "approve_quarantine", "reject_quarantine", "prune_quarantine",
+            "parse_skill_bundle", "bundles_dir", "save_bundle", "list_bundles",
+            "load_bundle", "delete_bundle", "render_bundle_invocation", "install_bundle",
+            "write_hub_lock", "read_hub_lock", "audit_installed", "search_catalog"]
