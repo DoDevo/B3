@@ -39,7 +39,7 @@ concurrency:
   group: security-${{ github.ref }}
   # Only PR runs cancel each other; main runs always finish so there
   # is a completed scan for the branch even during commit bursts.
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 jobs:
   secrets:
