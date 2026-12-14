@@ -783,5 +783,28 @@ def main(argv=None):
     return _main_parity_prev(argv)
 
 
+if False:  # main guard moved to end of file (help dispatch below)
+    sys.exit(main())
+
+
+# --- B3 CLI help/dispatch parity ---
+# Adapted from Hermes Agent (NousResearch/hermes-agent, MIT License;
+# see NOTICE.md) hermes_cli/commands.py, renamed for B3: help is
+# derived from the same command registry that dispatch uses, so
+# `b3 help`, `b3 h` and `b3 commands` list exactly the slash
+# commands that dispatch (including the Hermes /h alias).
+_main_help_prev = main
+
+
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    if args and args[0].lower() in ("help", "h", "commands"):
+        from .agent import help_text
+
+        print(help_text())
+        return 0
+    return _main_help_prev(argv)
+
+
 if __name__ == "__main__":
     sys.exit(main())
