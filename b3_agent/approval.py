@@ -492,3 +492,107 @@ def sanitize_tool_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
         return node
 
     return scrub(cleaned)
+
+
+# --- Lane 8 parity hardening (original code) ---
+_FLOOR_RULES.extend([
+    (re.compile(r"\brm\s+(?:-[a-z]+\s+)+--no-preserve-root\s+(?:/|~|\$home)/?\*?(?:\s|$|;|&|\|)", re.I), "refusing to delete the filesystem root or home directory"),
+    (re.compile(r"\brm\s+(?:-[a-z]+\s+)+(?:/|~|\$home)/?\s+--no-preserve-root\b", re.I), "refusing to delete the filesystem root or home directory"),
+    (re.compile(r"\brm\s+-[a-z]*r[a-z]*\s+-[a-z]*f[a-z]*\s+(?:/|~|\$home)/?\*?(?:\s|$|;|&|\|)", re.I), "refusing to delete the filesystem root or home directory"),
+    (re.compile(r"\brm\b[^\n]*\s(?:/|~|\$home)/\s*(?:$|;|&|\|)", re.I), "refusing to delete the filesystem root or home directory"),
+    (re.compile(r"\bfind\s+/(?:\s|$)" + r"[^\n]*\s-delete\b", re.I), "refusing find -delete from the filesystem root"),
+    (re.compile(r"\bdd\b[^\n]*\bof=/dev/(?:vd|mmcblk|nvme|loop|mapper/)"), "refusing to overwrite a block device"),
+    (re.compile(r"\b(?:wipefs|blkdiscard)\b[^\n]*/dev/", re.I), "refusing to wipe a block device"),
+    (re.compile(r"\b(?:chmod|chown)\b\s+(?:-[a-z]*r[a-z]*|--recursive)\b[^\n]*\s/(?:etc|usr|bin|sbin|boot|sys|proc)?/?\s*(?:$|;|&|\|)", re.I), "refusing recursive permission change on a system tree"),
+    (re.compile(r"(?:cat|base64|xxd|openssl)\b[^\n|]*" + _CREDENTIAL_PATH + r"[^\n]*\|\s*(?:curl|wget|nc|ncat|socat)\b", re.I), "refusing to send credential files over the network"),
+    (re.compile(r"\b(?:curl|wget)\b[^\n]*(?:-d|--data(?:-binary|-raw)?)\s*@[^\s]*(?:\.env|id_rsa|id_ed25519|credentials)", re.I), "refusing to upload a credential file"),
+    (re.compile(r">\s*/dev/(?:vd|mmcblk|nvme)[a-z0-9]*\b"), "refusing to overwrite a block device"),
+])
+_DENY_NAMES.update({"credentials.json", "hosts.yml", "hosts.yaml", ".claude.json",
+    "wallet.dat", "terraform.tfstate", ".envrc", ".git-credentials"})
+_SCHEMA_TEXT_KEYS = _SCHEMA_TEXT_KEYS | {"instructions", "prompt", "system",
+    "placeholder", "hint", "notes", "comment"}
+_CHAINED = re.compile(r"[;&|`<>\n]|\$\(")
+
+_orig_session_check = SessionRules.check
+_orig_session_add = SessionRules.add
+
+
+def _session_add(self, pattern, outcome=Decision.ALLOW, ttl_seconds=None, max_uses=None):
+    if not str(pattern).strip():
+        raise ValueError("session rule pattern must not be empty")
+    if outcome is Decision.ALLOW and str(pattern).strip() == "*":
+        raise ValueError("a bare '*' session allow rule would approve everything")
+    if ttl_seconds is not None and ttl_seconds <= 0:
+        raise ValueError("ttl_seconds must be positive")
+    if max_uses is not None and max_uses <= 0:
+        raise ValueError("max_uses must be positive")
+    return _orig_session_add(self, pattern, outcome, ttl_seconds, max_uses)
+
+
+def _session_check(self, command, now=None):
+    outcome = _orig_session_check(self, command, now)
+    # 'git *' must not approve 'git status && rm file': allow rules apply
+    # to single commands only. Deny rules still apply to chains.
+    if outcome is Decision.ALLOW and _CHAINED.search(str(command)):
+        return None
+    return outcome
+
+
+SessionRules.add = _session_add
+SessionRules.check = _session_check
+
+_orig_classify_path = classify_path
+
+
+def classify_path(path):
+    raw = str(path)
+    # A symlink with an innocent name must not launder a credential path.
+    try:
+        resolved = str(Path(raw).expanduser().resolve())
+    except (OSError, RuntimeError):
+        resolved = raw
+    verdict = _orig_classify_path(resolved)
+    if verdict is Decision.BLOCK:
+        return verdict
+    lowered = resolved.replace("\\", "/").lower()
+    name = lowered.rsplit("/", 1)[-1]
+    if (name.startswith("service-account") and name.endswith(".json")) or name.endswith((".keystore", ".jks", ".kdbx")):
+        return Decision.BLOCK
+    if "/.docker/config.json" in lowered or "/gh/hosts." in lowered:
+        return Decision.BLOCK
+    if _orig_classify_path(raw) is Decision.BLOCK:
+        return Decision.BLOCK
+    return verdict
+
+
+_orig_propose_write = propose_write
+
+
+def propose_write(path, new_content):
+    proposal = _orig_propose_write(path, new_content)
+    if proposal.blocked:
+        # Never diff a denied file: even redacted, the diff leaks its shape.
+        return WriteProposal(proposal.path, proposal.decision, "", proposal.reason)
+    return proposal
+
+
+_orig_sanitize = sanitize_tool_schema
+
+
+def sanitize_tool_schema(schema):
+    cleaned = _orig_sanitize(schema)
+    def scrub_lists(node):
+        if isinstance(node, dict):
+            return {k: scrub_lists(v) for k, v in node.items()}
+        if isinstance(node, list):
+            out = []
+            for item in node:
+                if isinstance(item, str):
+                    text = _INVISIBLE.sub("", item)
+                    out.append("[removed by B3: suspected injected instructions]" if injection_warnings(text) else text[:2000])
+                else:
+                    out.append(scrub_lists(item))
+            return out
+        return node
+    return scrub_lists(cleaned)
