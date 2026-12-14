@@ -623,7 +623,7 @@ def _acp_session_load(self, params):
             continue
         kind = 'user_message_chunk' if role == 'user' else 'agent_message_chunk'
         self.session_update(session_id, {
-            'sessionUpdate': kind, 'content': {'type': 'text', 'text': text}}})
+            'sessionUpdate': kind, 'content': {'type': 'text', 'text': text}})
     return result
 _orig_acp_handle = AcpServer.handle_request
 def _acp_handle_request(self, method, params):
