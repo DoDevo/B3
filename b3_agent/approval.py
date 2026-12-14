@@ -2,7 +2,7 @@
 write proposals with diffs, a credential-path denylist, and scanning of
 MCP tool schemas for injected instructions.
 
-Original, standard-library-only code built on b3_agent.security. Nothing
+Adapted for B3 from Hermes (MIT; see NOTICE.md), standard-library-only code built on b3_agent.security. Nothing
 here executes a command or writes a file; callers act on the outcomes.
 """
 from __future__ import annotations
