@@ -395,3 +395,49 @@ class Session:
         except ValueError:
             first = stripped.splitlines()[0]
             return cls.from_dict(json.loads(first))
+
+
+# -- prune / reload (split 3/5; adapted from Hermes session pruning,
+# renamed for B3; MIT, see NOTICE.md) ------------------------------------
+def prune_sessions(db=None, older_than_days=90, keep=0, dry_run=False, **kw):
+    """Prune old unpinned sessions, keeping pinned and the newest ``keep``.
+
+    ``db`` may be a StateDB, a database path, or None for the default
+    store. ``keep_recent`` is accepted as an alias for ``keep`` (the
+    test_lane6 name). Returns the pruned session ids; with ``dry_run``
+    nothing is deleted and the would-be-pruned ids are returned.
+    """
+    if "keep_recent" in kw:
+        keep = kw.pop("keep_recent")
+    if kw:
+        raise TypeError("unexpected arguments: " + ", ".join(sorted(kw)))
+    if db is not None and hasattr(db, "prune_sessions"):
+        return db.prune_sessions(
+            older_than_days=older_than_days, keep=keep, dry_run=dry_run)
+        from .persistence import StateDB
+        store = StateDB(db) if db else StateDB()
+        try:
+            return store.prune_sessions(
+                older_than_days=older_than_days, keep=keep, dry_run=dry_run)
+        finally:
+            store.close()
+
+
+def _session_reload(self, store=None):
+    """Reload this session in place from ``store``; no-op without a loader."""
+    loader = getattr(store, "get_session", None) or getattr(
+        store, "load_session", None)
+    if loader is None:
+        return self
+    fresh = loader(self.id)
+    if fresh is None:
+        return self
+    data = fresh.to_dict() if hasattr(fresh, "to_dict") else dict(fresh)
+    for key, value in data.items():
+        if hasattr(self, key):
+            setattr(self, key, value)
+    self.__post_init__()
+    return self
+
+
+Session.reload = _session_reload
