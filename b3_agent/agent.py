@@ -140,10 +140,11 @@ def _extra_tool_schemas():
         try:
             module = __import__("b3_agent." + mod_name, fromlist=["TOOL_SPECS"])
             for spec in getattr(module, "TOOL_SPECS", []):
-                name = spec.get("function", {}).get("name") if isinstance(spec, dict) else None
+                schema = normalize_tool_schema(spec)
+                name = schema["function"]["name"] if schema else None
                 if name and name not in seen:
                     seen.add(name)
-                    schemas.append(spec)
+                    schemas.append(schema)
         except Exception:
             continue
     return schemas
@@ -186,6 +187,51 @@ def _skill_visible(skill):
     except Exception:
         pass
     return True
+
+
+def normalize_tool_schema(spec):
+    """Return an OpenAI/OpenRouter tool schema, or None if unusable.
+
+    Some B3 modules expose bare {"name", "description", "parameters"}
+    specs. Providers such as NVIDIA via OpenRouter reject those with
+    HTTP 400 "missing field type"; the wire format must be
+    {"type": "function", "function": {"name": ..., ...}}.
+    """
+    if not isinstance(spec, dict):
+        return None
+    function = spec.get("function")
+    if not isinstance(function, dict):
+        function = spec
+    name = function.get("name")
+    if not name:
+        return None
+    parameters = function.get("parameters")
+    if not isinstance(parameters, dict):
+        parameters = {"type": "object", "properties": {}}
+    return {"type": "function", "function": {
+        "name": name,
+        "description": function.get("description", ""),
+        "parameters": parameters,
+    }}
+
+
+def is_tool_payload_error(error):
+    """True when a provider rejected the tool payload itself.
+
+    Covers wording beyond the word "tool": OpenRouter/NVIDIA return
+    HTTP 400 errors such as "Provider returned error" and
+    "missing field type" for tool payloads a model or endpoint
+    cannot accept, and those should fall back to plain chat.
+    """
+    if getattr(error, "status", None) == 400:
+        return True
+    text = str(error).lower()
+    markers = (
+        "tool", "missing field", "provider returned error",
+        "http 400", "400 bad request", "invalid request",
+        "unsupported parameter", "does not support",
+    )
+    return any(marker in text for marker in markers)
 
 
 class Agent:
@@ -351,7 +397,8 @@ class Agent:
             tools.extend(web_tools(os.environ))
         except Exception:
             pass
-        return tools
+        return [schema for schema in
+                (normalize_tool_schema(tool) for tool in tools) if schema]
 
     def execute_tool(self, name, arguments):
         arguments = arguments or {}
@@ -485,7 +532,7 @@ class Agent:
                 tools = TOOL_SCHEMAS + self._external_tools()
                 result = self._chat_with_fallback(messages, tools, None)
             except APIError as error:
-                if "tool" in str(error).lower():
+                if is_tool_payload_error(error):
                     if not self._tool_fallback_noted:
                         status("Note: this model/API does not support tools; "
                                "using plain chat.")
