@@ -671,3 +671,187 @@ def _session_add_never_star(self, pattern, action=Decision.ALLOW, *, ttl_seconds
 
 SessionRules.add = _session_add_never_star
 SessionRules.allow = lambda self, pattern, **kw: (self._rules.append(SessionRule(chr(0) + "never-match", Decision.ALLOW, ttl_seconds=kw.get("ttl_seconds"), max_uses=kw.get("max_uses"), note=kw.get("note", "bare * ignored"))) or self._rules[-1]) if pattern.strip() == "*" else _session_add_never_star(self, pattern, Decision.ALLOW, **kw)  # Hermes approval session rules for B3 (MIT; see NOTICE.md)
+
+
+# --- Lane 10: approval UX + safe defaults + performance (append-only) ---
+from .security import scan_secrets as _scan_secrets
+
+_lane10_classify_path = classify_path
+
+
+def classify_path(path):
+    """Windows/encoding bypasses: NTFS ADS (file.txt:stream), trailing
+    dots/spaces (.env. / .env ), %2eenv, .env.local, browser credential
+    stores. The plain name checks saw none of these as credential files."""
+    from urllib.parse import unquote
+
+    raw = str(path or "")
+    decoded = unquote(raw)
+    ads = False
+    parts = []
+    for part in re.split(r"[\\/]+", decoded):
+        if re.fullmatch(r"[A-Za-z]:", part):
+            parts.append(part)
+            continue
+        if ":" in part:
+            ads = True
+            part = part.split(":", 1)[0]
+        parts.append(part.rstrip(". "))
+    cleaned = "/".join(parts)
+    verdict = _lane10_classify_path(cleaned)
+    if verdict.decision is Decision.DENY:
+        return PathVerdict(Decision.DENY, verdict.reason, raw)
+    lowered = cleaned.lower()
+    name = parts[-1].lower() if parts else ""
+    if name in ("login data", "cookies", "key4.db", "logins.json", "web data", ".pypirc", "auth.json", "wallet.dat") or name.endswith((".kdbx", ".keystore")):
+        return PathVerdict(Decision.DENY, "credential store file", raw)
+    if any(marker in lowered for marker in ("/.config/google-chrome/", "/.config/chromium/", "/.mozilla/", "/.thunderbird/")):
+        return PathVerdict(Decision.DENY, "browser credential store", raw)
+    if name.startswith(".env.") and name not in (".env.example", ".env.sample", ".env.template"):
+        return PathVerdict(Decision.ASK, "environment file may contain secrets", raw)
+    if ads:
+        return PathVerdict(Decision.ASK, "NTFS alternate data stream", raw)
+    return PathVerdict(verdict.decision, verdict.reason, raw)
+
+
+_lane10_session_add = SessionRules.add
+
+
+def _session_add(self, pattern, action=Decision.ALLOW, *, ttl_seconds=None, max_uses=None, note=""):
+    """Safe defaults: session rules expire (4h) and are use-capped (100)
+    unless the caller says otherwise; hard caps 12h/1000. A pattern that
+    embeds a live secret is rejected instead of stored and displayed."""
+    if _scan_secrets(str(pattern or "")):
+        raise ValueError("session pattern must not contain a secret; use * as a wildcard")
+    if ttl_seconds is None:
+        ttl_seconds = 4 * 3600
+    else:
+        ttl_seconds = min(float(ttl_seconds), 12 * 3600)
+    if max_uses is None:
+        max_uses = 100
+    else:
+        max_uses = min(int(max_uses), 1000)
+    return _lane10_session_add(
+        self, pattern, action, ttl_seconds=ttl_seconds,
+        max_uses=max_uses, note=redact_secrets(str(note or ""))[:200],
+    )
+
+
+SessionRules.add = _session_add
+_lane10_decide = ApprovalGate.decide
+
+
+def _decide(self, *args, **kwargs):
+    """Remembering a rule must never crash the approval itself: if the
+    pattern is rejected, the one-time decision still stands."""
+    try:
+        return _lane10_decide(self, *args, **kwargs)
+    except ValueError as exc:
+        if not kwargs.get("remember_pattern"):
+            raise
+        kwargs["remember_pattern"] = None
+        outcome = _lane10_decide(self, *args, **kwargs)
+        try:
+            return ApprovalOutcome(
+                outcome.decision, outcome.risk,
+                f"{outcome.reason} (not remembered: {exc})",
+                getattr(outcome, "session_rule", None),
+            )
+        except Exception:
+            return outcome
+
+
+ApprovalGate.decide = _decide
+_lane10_propose_write = propose_write
+
+
+def propose_write(path, new_content, *, old_content=None, max_diff_lines=200):
+    """difflib on huge files is quadratic and stalls the answer; for
+    large writes keep the path/secret verdicts and summarise instead."""
+    new = str(new_content or "")
+    old = "" if old_content is None else str(old_content)
+    try:
+        cap = max(0, min(int(max_diff_lines), 1000))
+    except (TypeError, ValueError):
+        cap = 200
+    if len(old) + len(new) <= 524288 and old.count("\n") + new.count("\n") <= 20000:
+        return _lane10_propose_write(path, new, old_content=old_content, max_diff_lines=cap)
+    verdict = classify_path(path)
+    findings = scan_before_write(path, new)
+    summary = f"(large change: {len(old)} -> {len(new)} chars; diff omitted for speed)"
+    return WriteProposal(str(path), verdict, summary, findings, old_content is None)
+
+
+
+def parse_approval_answer(text):
+    """Map a prompt reply to 'once' | 'session' | 'deny'. Safe default:
+    empty, EOF, ambiguous or qualified answers all deny."""
+    answer = " ".join(re.sub(r"[^a-z ]", " ", str(text or "").strip().lower()).split())
+    if answer in ("y", "yes", "ok", "approve", "approved", "allow", "once", "yes once", "allow once", "run it"):
+        return "once"
+    if answer in ("a", "always", "session", "yes always", "allow always", "approve always", "remember", "yes remember", "allow for session", "yes for session"):
+        return "session"
+    return "deny"
+
+
+def format_approval_prompt(command, outcome=None, *, max_chars=500):
+    """Redacted, truncated prompt with the default (No) made explicit,
+    so secrets in a command are not echoed to terminal or transcript."""
+    risk = getattr(outcome, "risk", None) or classify_command(command)
+    shown = redact_secrets(str(command or "")).strip()
+    if len(shown) > max_chars:
+        shown = shown[:max_chars] + "..."
+    level = getattr(risk.level, "value", risk.level)
+    lines = [f"Approval needed ({level} risk):", f"  {shown}"]
+    if getattr(risk, "reasons", None):
+        lines.append("  Why: " + "; ".join(risk.reasons))
+    lines.append("Run it? [y]es once / [a]lways this session / [N]o (default): ")
+    return "\n".join(lines)
+
+
+def suggest_session_pattern(command):
+    """A narrow remember-pattern for the prompt: first two tokens plus *,
+    never for high-risk commands and never embedding a secret."""
+    text = redact_secrets(str(command or "")).strip()
+    if not text or classify_command(text).level is RiskLevel.HIGH:
+        return None
+    tokens = text.split()
+    pattern = " ".join(tokens[:2]) + " *" if len(tokens) > 2 else text
+    if pattern.strip() in ("*", "**") or _scan_secrets(pattern):
+        return None
+    return pattern
+
+
+if hasattr(SessionRule, "to_dict"):
+    _lane10_rule_to_dict = SessionRule.to_dict
+
+    def _rule_to_dict(self):
+        data = dict(_lane10_rule_to_dict(self))
+        for key in ("pattern", "note"):
+            if key in data:
+                data[key] = redact_secrets(str(data[key]))
+        return data
+
+    SessionRule.to_dict = _rule_to_dict
+
+if "scan_mcp_tool_schema" in globals():
+    _lane10_scan_schema = scan_mcp_tool_schema
+
+    def scan_mcp_tool_schema(schema):
+        """Deeply nested hostile schemas must not hang or crash the scan."""
+        stack, seen = [(schema, 0)], 0
+        while stack:
+            node, depth = stack.pop()
+            seen += 1
+            if depth > 32 or seen > 10000:
+                return ["MCP tool schema is too deeply nested or too large"]
+            if isinstance(node, dict):
+                stack.extend((v, depth + 1) for v in node.values())
+            elif isinstance(node, (list, tuple)):
+                stack.extend((v, depth + 1) for v in node)
+        try:
+            return _lane10_scan_schema(schema)
+        except RecursionError:
+            return ["MCP tool schema is too deeply nested"]
+
+__all__ = __all__ + ["parse_approval_answer", "format_approval_prompt", "suggest_session_pattern"]
