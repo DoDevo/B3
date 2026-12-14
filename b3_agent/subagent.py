@@ -327,7 +327,7 @@ def subagent_factory(parent: Any, agent_factory: Optional[Callable] = None,
 
 __all__ = ["BLOCKED_TOOLS", "CancellationToken", "DEFAULT_MAX_STEPS",
            "DEFAULT_SUMMARY_LIMIT", "SubagentResult", "build_task_prompt",
-           "delegate", "run_subagent", "subagent_factory", "summarise"]
+           "delegate", "delegate_task", "MAX_PARALLEL_TASKS", "run_subagent", "subagent_factory", "summarise"]
 
 
 # --- Lane 7 parity: B3 delegate_task adapted from Hermes Agent delegate_task --- # MIT License -- Copyright (c) 2025 Nous Research (Hermes Agent). Permission is # granted to use, copy, modify, merge, publish, distribute, sublicense and/or # sell copies, provided this copyright and permission notice are included in # all copies or substantial portions. Provided "AS IS", without warranty.
