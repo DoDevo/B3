@@ -46,7 +46,7 @@ def connect_provider(config, name, *, getpass_fn=None, ping_fn=None, store=None,
     if exc is not None: return f"Not connected: ping to {profile.base_url} failed ({exc}). Nothing saved."
     if isinstance(result, tuple) and not result[0]: return f"Not connected: ping to {profile.base_url} failed ({result[1]}). Nothing saved."
     (store or CredentialStore()).set(profile.name, key)
-    apply_profile(config, profile, api_key=key)
+    apply_profile(config, profile, api_key=key); config.model = profile.default_model
     config.save_env(".env")
     model_note = config.model or "(set one with /model <name>; see /models)"
     return f"Connected {profile.label}; verified by ping to {profile.base_url}. Model: {model_note}"
