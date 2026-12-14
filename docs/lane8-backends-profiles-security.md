@@ -1,6 +1,6 @@
 # Lane 8 — Backends / Profiles / Security parity audit
 
-Hermes (NousResearch/hermes-agent) was read only; all B3 code below is original.
+Hermes (NousResearch/hermes-agent) was read first; approval/security/logging below are adapted for B3 under the MIT License (see NOTICE.md). Status: adapted = B3 implementation with different scope/mechanism, skipped = not implemented; no approval/security/logging area is claimed as identical (same) to Hermes.
 Scope: `backends.py`, `terminal_session.py`, `profiles.py`, `profile_dist.py`,
 `approval.py`, `security.py`, `logging_setup.py` + tests/docs.
 `agent.py` / `cli.py` / `advanced.py` were not edited.
@@ -15,7 +15,7 @@ Scope: `backends.py`, `terminal_session.py`, `profiles.py`, `profile_dist.py`,
 | Container/SSH sessions | guarded mounts, sync | mounts/network unvalidated; sync path could look like an option | validated on `ensure_container`; option-like sync paths rejected |
 | Profiles/personas | isolated profiles, SOUL/persona, validated config | `approval_policy`, temperature, base_url unvalidated; base_url could embed credentials; default profile deletable; corrupt index silently reset | config validation, credential-free base_url, delete guard, corrupt-index backup, `persona_warnings()` |
 | Profile distribution | manifest + checksums, secrets excluded | checksums optional/incomplete, duplicate zip entries, dangerous config (`approval_policy: never`, backend args) travelled, secret values in text files exported | complete-manifest check, duplicate rejection, dangerous keys stripped, secret values redacted in config/persona/skills |
-| Approval policies | manual/smart/never, session + permanent allowlist, hardline floor even in never/yolo | allowlist/session globs blessed chained commands (`git status && rm file`); bare `*` session rule allowed | chained commands never match allow rules; bare `*` rejected; ttl/max_uses validated |
+| Approval policies | manual/smart/never, session + permanent allowlist, hardline floor even in never/yolo | allowlist/session globs blessed chained commands (`git status && rm file`); bare `*` session rule allowed | chained commands never match allow rules; bare `*`: `add('*')` rejected, `rules.allow('*')` never matches; ttl/max_uses validated; adapted, not same as Hermes approval package |
 | Hardline blocks | rm -rf /, device wipes, credential exfiltration always blocked | split/long flags, trailing `--no-preserve-root`, `find / -delete`, vd/mmc/nvme devices, `cat cred \| curl` missed | all added to the floor |
 | Path safety | credential paths denied, symlink-aware | `credentials.json`, service-account JSON, docker/gh credential stores allowed; symlink laundering; denied-file diff leaked shape | denied; resolved-path classification; diff withheld for denied paths |
 | Secret redaction | provider tokens + assigned secrets everywhere | `OPENAI_API_KEY=...` / `AWS_SECRET_ACCESS_KEY=...` escaped (underscore defeats `\b`); several provider shapes missing | prefixed env assignments + Anthropic/Groq/xAI/HF/npm/PyPI/Stripe/Telegram/PEM patterns |
@@ -33,9 +33,10 @@ Scope: `backends.py`, `terminal_session.py`, `profiles.py`, `profile_dist.py`,
 - Distribution integrity is checksum-based, not signed.
 - Persona text from an imported profile is warned about, not sandboxed.
 
+- Smart approval (LLM judge), gateway approval wait, and DM pairing are skipped; B3 approval is manual/smart/never policy only, with no hosted gateway wait or pairing flow.
+- Container isolation is skipped for the host shell; approval floors are not a sandbox.
+- Logging is adapted: agent.log/errors.log + audit.jsonl only; Hermes gateway.log/gui.log and async queue are skipped.
+
 ## Verification
 
-`tests/test_lane8_hardening.py` covers the fixes above. GitHub Actions compile
-step passes for every lane-8 file; the workflow currently stops at an
-IndentationError in `b3_agent/subagent.py` (another lane, out of scope here),
-so unit tests do not run until that is fixed.
+`tests/test_lane8_hardening.py`, `tests/test_approval_logging.py`, and `tests/test_security.py` cover the approval/security/logging fixes above. In GitHub Actions Test B3 run 49237786919 (commit b3414a5, the `rules.allow('*')` never-match / `add('*')` rejects fix), those test modules pass on ubuntu and windows; the run's remaining failures (2 failures + 8 errors: providers fallback, commands audit/help-vs-dispatch, evals ancestors, lane7 delegate, slash filter/self-check) belong to other lanes and were not edited here.
