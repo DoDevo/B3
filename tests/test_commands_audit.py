@@ -77,7 +77,7 @@ def dispatched_slash():
         for node in ast.walk(_tree(name)):
             if isinstance(node, ast.Compare):
                 found |= _slash_constants(node)
-            elif isinstance(node, ast.Dict):
+            elif isinstance(node, ast.Dict) and not all(isinstance(v, ast.Constant) for v in node.values):  # skip help str->str dicts
                 for key in node.keys:
                     if key is not None:
                         found |= _slash_constants(key)
