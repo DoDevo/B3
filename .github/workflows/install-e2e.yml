@@ -1,0 +1,123 @@
+name: Install E2E
+# Hermes parity: install-e2e-{linux,macos,windows,termux} + wheel smoke.
+# Termux cannot run on GitHub-hosted runners; its path is covered by
+# install.sh PREFIX handling and docs/INSTALL.md manual verification.
+on:
+  push:
+    paths:
+      - "install.sh"
+      - "install.ps1"
+      - "install.bat"
+      - "scripts/**"
+      - "pyproject.toml"
+      - "MANIFEST.in"
+      - ".github/workflows/install-e2e.yml"
+  pull_request:
+    paths:
+      - "install.sh"
+      - "install.ps1"
+      - "install.bat"
+      - "scripts/**"
+      - "pyproject.toml"
+      - "MANIFEST.in"
+      - ".github/workflows/install-e2e.yml"
+  workflow_dispatch:
+  schedule:
+    - cron: "17 4 * * 1"
+permissions:
+  contents: read
+concurrency:
+  group: install-e2e-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  posix:
+    name: install.sh (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: ShellCheck installers
+        if: runner.os == 'Linux'
+        run: shellcheck -S warning install.sh scripts/bootstrap.sh scripts/check.sh
+      - name: Install into a clean HOME
+        shell: bash
+        run: |
+          export HOME="$(mktemp -d)"
+          echo "B3_TEST_HOME=$HOME" >> "$GITHUB_ENV"
+          touch "$HOME/.bashrc" "$HOME/.zshrc"
+          ./install.sh --non-interactive
+          test -x "$HOME/.local/bin/B3"
+          test -x "$HOME/.local/bin/b3"
+          "$HOME/.local/bin/B3" --version
+          grep -q ".local/bin" "$HOME/.bashrc" "$HOME/.zshrc"
+          test -f "$HOME/.local/share/bash-completion/completions/b3"
+          test -f "$HOME/.zsh/completions/_b3"
+          test -f "$HOME/.config/fish/completions/b3.fish"
+      - name: Uninstall removes launchers and rc lines
+        shell: bash
+        run: |
+          export HOME="$B3_TEST_HOME"
+          ./install.sh --uninstall
+          test ! -e "$HOME/.local/bin/B3"
+          test ! -e "$HOME/.local/bin/b3"
+          ! grep -q "added by B3 installer" "$HOME/.bashrc" "$HOME/.zshrc"
+  windows:
+    name: install.ps1 (windows-latest)
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Parse-check PowerShell installers
+        shell: pwsh
+        run: |
+          foreach ($f in @("install.ps1", "scripts/bootstrap.ps1", "scripts/completions/b3.ps1")) {
+            $errs = $null
+            [void][System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $f), [ref]$null, [ref]$errs)
+            if ($errs) { $errs | ForEach-Object { Write-Host $_ }; throw "Parse errors in $f" }
+          }
+      - name: Install, verify PATH, uninstall
+        shell: pwsh
+        run: |
+          ./install.ps1 -NonInteractive
+          $bin = Join-Path $HOME ".local\bin"
+          if (-not (Test-Path (Join-Path $bin "B3.cmd"))) { throw "B3.cmd missing" }
+          & cmd /c "`"$bin\B3.cmd`" --version"
+          if ($LASTEXITCODE -ne 0) { throw "B3.cmd --version failed" }
+          $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+          if (($userPath -split ";") -notcontains $bin) { throw "bin dir not on user PATH" }
+          ./install.ps1 -Uninstall
+          if (Test-Path (Join-Path $bin "B3.cmd")) { throw "B3.cmd not removed" }
+          $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
+          if (($userPath -split ";") -contains $bin) { throw "bin dir still on user PATH after uninstall" }
+  wheel:
+    name: wheel + sdist smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - name: Build and check distributions
+        run: |
+          python -m pip install --upgrade build twine
+          python -m build
+          python -m twine check dist/*
+          tar tzf dist/*.tar.gz | grep -q "install.sh"
+          tar tzf dist/*.tar.gz | grep -q "scripts/bootstrap.ps1"
+      - name: Install wheel into a clean venv
+        run: |
+          python -m venv /tmp/b3-venv
+          /tmp/b3-venv/bin/pip install dist/*.whl
+          /tmp/b3-venv/bin/B3 --version
+          /tmp/b3-venv/bin/b3 --version
