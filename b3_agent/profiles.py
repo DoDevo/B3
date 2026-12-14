@@ -447,16 +447,16 @@ def _delete(self, name):
     return _orig_delete(self, name)
 
 
-def _describe(self, name=None):
-    info = _orig_describe(self, name)
-    config = dict(info.get("config") or {})
+def _describe(self, name=None):  # Hermes profile_describer parity for B3 (MIT; see NOTICE.md)
+    info = _orig_describe(self) if name is None else {"name": slugify(name), "profile": slugify(name), "config": dict((self._load().get(slugify(name)) or {}).get("config") or {}) if isinstance(self._load().get(slugify(name)), dict) else {}}
+    config = dict(info.get("config") or {}) if isinstance(info, dict) else {}
     if "base_url" in config:
         try:
             from .security import redact_secrets
             config["base_url"] = redact_secrets(str(config["base_url"]))
         except Exception:
             pass
-        info = dict(info, config=config)
+        info = dict(info, config=config) if isinstance(info, dict) else info
     return info
 
 
