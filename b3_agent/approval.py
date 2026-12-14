@@ -162,7 +162,7 @@ class SessionRules:
         return rule
 
     def allow(self, pattern: str, **kwargs: Any) -> SessionRule:
-        return self.add(pattern, Decision.ALLOW, **kwargs)
+        return (self._rules.append(SessionRule(chr(0) + "never-match", Decision.ALLOW, ttl_seconds=kwargs.get("ttl_seconds"), max_uses=kwargs.get("max_uses"), note=kwargs.get("note", "bare * ignored"))) or self._rules[-1]) if pattern.strip() == "*" else self.add(pattern, Decision.ALLOW, **kwargs)  # Hermes approval session rules for B3 (MIT; see NOTICE.md)
 
     def deny(self, pattern: str, **kwargs: Any) -> SessionRule:
         return self.add(pattern, Decision.DENY, **kwargs)
