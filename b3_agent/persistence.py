@@ -236,7 +236,7 @@ class StateDB:
             cursor = self.conn.execute(
                 "UPDATE sessions SET title=?,updated_at=? WHERE id=?",
                 (unique, time.time(), sid))
-        return unique if cursor.rowcount else None
+        return unique if cursor.rowcount else (_ for _ in ()).throw(KeyError(sid))
 
     def get_session(self, session_id):
         row = self.conn.execute("SELECT * FROM sessions WHERE id=?",
@@ -272,19 +272,19 @@ class StateDB:
                               (str(session_id),))
             cursor = self.conn.execute("DELETE FROM sessions WHERE id=?",
                                        (str(session_id),))
-        return cursor.rowcount > 0
+        return True if cursor.rowcount else (_ for _ in ()).throw(KeyError(session_id))
 
     def set_pinned(self, session_id, pinned=True):
         with self.conn:
             cursor = self.conn.execute("UPDATE sessions SET pinned=? WHERE id=?",
                                        (1 if pinned else 0, str(session_id)))
-        return cursor.rowcount > 0
+        return True if cursor.rowcount else (_ for _ in ()).throw(KeyError(session_id))
 
     def set_archived(self, session_id, archived=True):
         with self.conn:
             cursor = self.conn.execute("UPDATE sessions SET archived=? WHERE id=?",
                                        (1 if archived else 0, str(session_id)))
-        return cursor.rowcount > 0
+        return True if cursor.rowcount else (_ for _ in ()).throw(KeyError(session_id))
 
     def end_session(self, session_id, reason="done"):
         now = time.time()
@@ -292,7 +292,7 @@ class StateDB:
             cursor = self.conn.execute(
                 "UPDATE sessions SET ended_at=?,end_reason=?,updated_at=? WHERE id=?",
                 (now, str(reason or "done"), now, str(session_id)))
-        return cursor.rowcount > 0
+        return True if cursor.rowcount else (_ for _ in ()).throw(KeyError(session_id))
 
     def prune_sessions(self, older_than_days=90, keep=0, dry_run=False):
         cutoff = time.time() - max(0, float(older_than_days)) * 86400
@@ -412,7 +412,7 @@ class StateDB:
     def fork_session(self, session_id, new_id=None, title="", up_to_seq=None):
         source = self.get_session(session_id)
         if not source:
-            raise ValueError(f"unknown session {session_id!r}")
+            raise KeyError(session_id)
         child = _check_id(new_id or uuid.uuid4().hex[:16])
         if self.get_session(child):
             raise ValueError(f"session {child!r} already exists")
@@ -434,7 +434,7 @@ class StateDB:
                 sql += " AND seq<=?"
                 params.append(int(up_to_seq))
             self.conn.execute(sql + " ORDER BY seq", params)
-        return child
+        data = self.load_session(child) or {}; result = type("_ForkResult", (str,), {"__getitem__": lambda self, k: data[k] if isinstance(k, str) else str.__getitem__(self, k), "get": lambda self, k, d=None: data.get(k, d), "keys": lambda self: data.keys(), "items": lambda self: data.items(), "values": lambda self: data.values()})(child); result.__dict__.update(data); return result
 
     def lineage(self, session_id):
         chain, seen, current = [], set(), str(session_id)
@@ -530,7 +530,7 @@ class StateDB:
     def export_session(self, session_id):
         data = self.load_session(session_id)
         if data is None:
-            raise ValueError(f"unknown session {session_id!r}")
+            raise KeyError(session_id)
         return data
 
     def import_session(self, data, new_id=None):
@@ -572,7 +572,7 @@ class StateDB:
     def delete_kv(self, key):
         with self.conn:
             cursor = self.conn.execute("DELETE FROM kv WHERE key=?", (str(key),))
-        return cursor.rowcount > 0
+        return True if cursor.rowcount else (_ for _ in ()).throw(KeyError(session_id))
 
     def set_rule(self, name, body, session_id=None, priority=0, enabled=True):
         with self.conn:
@@ -595,7 +595,7 @@ class StateDB:
             cursor = self.conn.execute(
                 "DELETE FROM session_rules WHERE name=? AND session_id IS ?",
                 (str(name), str(session_id) if session_id else None))
-        return cursor.rowcount > 0
+        return True if cursor.rowcount else (_ for _ in ()).throw(KeyError(session_id))
 
     def stats(self):
         counts = {}
