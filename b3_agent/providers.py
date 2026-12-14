@@ -111,9 +111,9 @@ _CATALOGUE = [
        "Log in at the Nous Portal, add credits, create or copy your own Nous "
        "API key there, then paste it into B3 (hidden input). Browser " "authentication only with an official B3 client id " "(B3_NOUS_CLIENT_ID); Nous has no general third-party OAuth. " "B3 never sees "
        "your portal password.", aliases=("nous-portal", "portal", "nousresearch")),
-    _p("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openrouter/free",
+    _p("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "meta/muse-ember-1.1:free",
        "api_key", "https://openrouter.ai/keys", "OPENROUTER_API_KEY",
-       "One key, many models; free models end with :free.",
+       "One key, many models; free models end with :free. Default is Muse Ember 1.1 (free), which supports tools; openrouter/free may route to models without tool support.",
        base_env=("OPENROUTER_BASE_URL",)),
     _p("openai", "OpenAI", "https://api.openai.com/v1", "", "api_key",
        "https://platform.openai.com/api-keys", "OPENAI_API_KEY", "",
