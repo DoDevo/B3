@@ -320,3 +320,17 @@ def health_check(path=None) -> dict:
             result["integrity"] = f"error: {exc}"
     result["ok"] = result["integrity"] in ("ok", "unknown") and result["writable"]
     return result
+
+
+# --- Lane 7 parity: usage budget / export helpers (original B3 code) ---
+def budget_status(summary, budget_usd=None):
+    spent = float((summary or {}).get("cost_usd") or (summary or {}).get("total_cost_usd") or 0.0)
+    if not budget_usd:
+        return {"spent_usd": round(spent, 6), "budget_usd": None, "over_budget": False, "remaining_usd": None}
+    budget = float(budget_usd)
+    return {"spent_usd": round(spent, 6), "budget_usd": budget, "over_budget": spent > budget, "remaining_usd": round(budget - spent, 6), "percent_used": round(100.0 * spent / budget, 1) if budget else 0.0}
+
+def usage_export(summary, budget_usd=None):
+    data = dict(summary or {})
+    data["budget"] = budget_status(data, budget_usd)
+    return json.dumps(redact_mapping(data), indent=2, sort_keys=True, default=str)
