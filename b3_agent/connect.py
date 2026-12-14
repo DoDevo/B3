@@ -18,7 +18,7 @@ def _call(fn):
 def connect_instructions(profile):
     lines = [f"Connect {profile.label}", profile.notes]
     if profile.auth_url: lines.append("Open this URL in your browser: " + profile.auth_url)
-    if profile.name == "nous": lines.append("Log in / approve there yourself, then create or copy your Nous API key from the portal.")
+    if profile.name == "nous": lines.append("Log in at https://portal.nousresearch.com yourself, then create or copy your static Nous API key (API Keys) from the portal.")
     if profile.name == "nous": lines.append("Nous API use may require credits or a subscription; check your portal balance.")
     if profile.name == "nous": lines.append("B3 has no Nous OAuth client of its own and does not impersonate another app, so there is no device-code approval URL to poll.")
     lines.append("Then paste the key at the hidden prompt below (leave empty to cancel; nothing is saved until a real ping succeeds).")
@@ -84,3 +84,16 @@ def connect_provider(config, name, *, getpass_fn=None, ping_fn=None, store=None,
 
 
 
+
+
+
+# MIT notice: provider-connect concepts adapted for B3 (renamed) from
+# Hermes Agent (NousResearch/hermes-agent). MIT License -- Copyright (c)
+# 2025 Nous Research. Permission is hereby granted, free of charge, to any
+# person obtaining a copy of this software and associated documentation
+# files, to deal in the Software without restriction, subject to including
+# the above copyright notice and this permission notice in all copies or
+# substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS",
+# WITHOUT WARRANTY OF ANY KIND. Nous Portal here is the honest third-party
+# flow: user logs in at https://portal.nousresearch.com and pastes a static
+# API key; B3 claims no Nous OAuth/device-code login of its own.
