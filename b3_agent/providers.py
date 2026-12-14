@@ -620,3 +620,21 @@ __all__ = [
     "provider_names", "redact", "resolve_base_url", "search_profiles",
     "setup_profiles", "validate_base_url",
 ]
+
+
+def describe_providers(config: Any = None) -> str:
+    """List the provider catalogue (Hermes providers.py listing behaviour,
+    renamed for B3; see NOTICE.md). Marks the configured provider and
+    shows auth type, key requirement and the sign-in URL, if any."""
+    current = normalize_provider_name(str(getattr(config, "provider", "") or ""))
+    lines = ["B3 providers (use /connect <provider> or /provider <provider>):"]
+    for profile in PROFILES:
+        mark = "*" if profile.name == current else "-"
+        key = "no key needed" if profile.is_local else profile.auth_type
+        line = "%s %s - %s (%s)" % (mark, profile.name, profile.label, key)
+        if profile.default_model:
+            line += " model: " + profile.default_model
+        if profile.auth_url:
+            line += " sign in: " + profile.auth_url
+        lines.append(line)
+    return "\n".join(lines)
