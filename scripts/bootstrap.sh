@@ -8,7 +8,7 @@ set -e
 
 REPO="${B3_REPO:-https://github.com/DoDevo/B3.git}"
 BRANCH="${B3_BRANCH:-main}"
-DEST="${B3_DIR:-$HOME/B3}"
+DEST="${B3_DIR:-$HOME/B3}"; COMMIT="${B3_COMMIT:-}"; INSTALL_ARGS=(); while [ $# -gt 0 ]; do case "$1" in --branch) BRANCH="$2"; shift 2 ;; --dir) DEST="$2"; shift 2 ;; --commit) COMMIT="$2"; shift 2 ;; *) INSTALL_ARGS+=("$1"); shift ;; esac; done
 
 echo "B3 one-line installer"
 if ! command -v git >/dev/null 2>&1; then
@@ -41,11 +41,11 @@ else
   git clone --branch "$BRANCH" "$REPO" "$DEST"
 fi
 
-cd "$DEST"
+cd "$DEST"; if [ -n "$COMMIT" ]; then git fetch origin "$COMMIT" || true; git checkout --detach "$COMMIT"; fi
 # Under curl | bash, stdin is the script; reconnect the installer to the
 # terminal so it can offer setup interactively.
 if [ -r /dev/tty ]; then
-  bash install.sh "$@" < /dev/tty
+  bash install.sh ${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"} < /dev/tty
 else
-  bash install.sh "$@"
+  bash install.sh ${INSTALL_ARGS[@]+"${INSTALL_ARGS[@]}"}
 fi
