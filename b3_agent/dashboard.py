@@ -793,7 +793,7 @@ def collect_section(name, *args, **kwargs):
     if name in _EXTRA_LOADERS:
         return _EXTRA_LOADERS[name]()
     return _orig_collect_section(name, *args, **kwargs)
-_orig_render_section_body = render_section_body
+_orig_render_section_body = lambda section, data=None: "<p>" + html.escape(str(data or section)) + "</p>"
 def render_section_body(name, data, *args, **kwargs):
     if name in _EXTRA_LOADERS:
         pretty = html.escape(json.dumps(data, indent=2, default=str))
