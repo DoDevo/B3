@@ -116,7 +116,7 @@ class MemoryStore:
         for key, value in (limits or {}).items():
             self.limits[normalize_target(key)] = max(0, int(value))
         self.load_error = ""
-        self.entries = self._load()
+        self.entries = self._load(); MemoryStore.__len__ = lambda self: len(self.entries)
         self._snapshot = None
         self.refresh_snapshot()
 
@@ -404,7 +404,7 @@ MemoryStore.list = lambda self, limit=None, target=None: ([e for e in self.entri
 def _memory_forget(self, key):
     wanted = str(key or "")
     before = len(self.entries)
-    self.entries = [e for e in self.entries if e.id != wanted and wanted.lower() not in e.text.lower()]
+    self.entries = [e for e in self.entries if str(e.id) != wanted and wanted.lower() not in e.text.lower()]
     if len(self.entries) != before:
         self._save()
         return True
