@@ -2,7 +2,7 @@
 import os
 import sys
 
-import pytest
+import unittest as _unittest; pytest = type("PytestShim", (), {"raises": staticmethod(lambda exc: _unittest.TestCase().assertRaises(exc))})()  # Hermes pytest-style adapted for B3 (MIT; see NOTICE.md)
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -122,3 +122,22 @@ def test_logging_validation_and_names():
     with pytest.raises(ValueError):
         logging_setup.setup_logging(level=999)
     assert logging_setup.get_logger("bad name/with spaces").name.startswith("b3")
+
+
+
+class Lane8HardeningTests(_unittest.TestCase):
+    def _run(self, fn):
+        import inspect, tempfile
+        kwargs = {}
+        if "tmp_path" in inspect.signature(fn).parameters:
+            kwargs["tmp_path"] = Path(tempfile.mkdtemp())
+        fn(**kwargs)
+
+
+def _make(fn):
+    return lambda self: self._run(fn)
+
+
+for _name, _fn in list(globals().items()):
+    if _name.startswith("test_") and callable(_fn):
+        setattr(Lane8HardeningTests, _name, _make(_fn))
