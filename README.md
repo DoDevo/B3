@@ -26,7 +26,7 @@ B3 runs on **Windows, Linux, Android Termux, and macOS**, detects
 your device, updates itself automatically on open, remembers what
 matters, and improves through lessons and skills. It talks to a
 real AI model through an API — **no demo mode, an API key is
-required**. Default: OpenRouter free model `openrouter/free`
+required**. Default: OpenRouter free, tool-capable model `meta/muse-ember-1.1:free` (Meta: Muse Ember 1.1 (free); `openrouter/free` can route to models without tool support, so B3 does not default to it)
 (free key at <https://openrouter.ai/keys>). **Any custom
 OpenAI-compatible API base URL, key, and model works instead.**
 Python standard library only, zero dependencies.
@@ -252,7 +252,7 @@ B3 --continue
 | --- | --- | --- |
 | `B3_API_KEY` | - (required) | API key |
 | `B3_BASE_URL` | `https://openrouter.ai/api/v1` | Any custom base URL |
-| `B3_MODEL` | `openrouter/free` | Model |
+| `B3_MODEL` | `meta/muse-ember-1.1:free` | Model (pick a tool-capable one for agent actions) |
 | `B3_TEMPERATURE` | `0.7` | Temperature |
 | `B3_STREAM` | `true` | Streaming replies |
 | `B3_AUTO_UPGRADE` | `true` | Auto-upgrade on open |
