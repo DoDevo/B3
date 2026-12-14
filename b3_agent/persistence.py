@@ -436,6 +436,26 @@ class StateDB:
             self.conn.execute(sql + " ORDER BY seq", params)
         data = self.load_session(child) or {}; result = type("_ForkResult", (str,), {"__getitem__": lambda self, k: data[k] if isinstance(k, str) else str.__getitem__(self, k), "get": lambda self, k, d=None: data.get(k, d), "keys": lambda self: data.keys(), "items": lambda self: data.items(), "values": lambda self: data.values()})(child); result.__dict__.update(data); return result
 
+    def ancestors(self, session_id):
+        chain = self.lineage(session_id)
+        return chain[:-1] if chain and chain[-1].get("id") == str(session_id) else chain
+
+    def descendants(self, session_id):
+        result, seen, queue = [], {str(session_id)}, [str(session_id)]
+        while queue and len(result) < 500:
+            parent = queue.pop(0)
+            rows = self.conn.execute("SELECT id FROM sessions WHERE parent_id=? ORDER BY created_at,id", (parent,))
+            for row in rows:
+                child = row[0]
+                if child in seen:
+                    continue
+                seen.add(child)
+                session = self.get_session(child)
+                if session:
+                    result.append(session)
+                    queue.append(child)
+        return result
+
     def lineage(self, session_id):
         chain, seen, current = [], set(), str(session_id)
         while current and current not in seen:
