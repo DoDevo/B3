@@ -454,3 +454,48 @@ TOOL_SPECS = [
     {"name": "speech_status", "description": "Report TTS/STT configuration.",
      "parameters": {"type": "object", "properties": {}}},
 ]
+
+
+# --- Lane 7 parity: Hermes canonical TTS/STT names + voice loop (original B3 code) ---
+text_to_speech = synthesize
+speech_to_text = transcribe
+VOICE_STOP_PHRASES = ("stop", "goodbye", "bye", "that is all", "that's all", "exit voice")
+
+def _voice_text(result):
+    if isinstance(result, dict):
+        return str(result.get("text") or result.get("transcript") or "").strip()
+    return str(result or "").strip()
+
+def _default_voice_listen():
+    recorded = record_audio()
+    path = recorded.get("path") if isinstance(recorded, dict) else recorded
+    if not path:
+        return recorded
+    return transcribe(path)
+
+def _default_voice_speak(text):
+    made = synthesize(text)
+    path = made.get("path") if isinstance(made, dict) else None
+    return play_audio(path) if path else made
+
+def voice_loop(responder, max_turns=20, listen_fn=None, speak_fn=None, stop_phrases=VOICE_STOP_PHRASES):
+    """Continuous Hermes-style voice loop: listen -> respond -> speak."""
+    if not callable(responder):
+        return {"ok": False, "error": "responder must be callable", "turns": []}
+    listen = listen_fn or _default_voice_listen
+    speak = speak_fn or _default_voice_speak
+    turns = []
+    for _ in range(max(1, min(int(max_turns or 20), 200))):
+        heard = listen()
+        if isinstance(heard, dict) and heard.get("ok") is False:
+            return {"ok": False, "error": heard.get("error") or "listen failed", "unavailable": bool(heard.get("unavailable")), "turns": turns}
+        transcript = _voice_text(heard)
+        if not transcript:
+            break
+        if transcript.lower().strip(" .!") in stop_phrases:
+            turns.append({"user": transcript, "assistant": "", "stopped": True})
+            break
+        reply = _voice_text(responder(transcript))
+        spoken = speak(reply) if reply else None
+        turns.append({"user": transcript, "assistant": reply, "spoken": spoken})
+    return {"ok": True, "turns": turns, "count": len(turns)}
