@@ -222,7 +222,7 @@ def setup_wizard(config, input_fn=input, getpass_fn=getpass.getpass):
         print()
         return False
     config.base_url = base
-        config.provider = {"3": "ollama", "2": "custom"}.get(choice, "openrouter")
+    config.provider = {"3": "ollama", "2": "custom"}.get(choice, "openrouter")
     config.api_key = key
     config.model = model or model_default
     config.save_env(".env")
