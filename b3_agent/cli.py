@@ -74,7 +74,7 @@ def build_parser():
     parser.add_argument("--version", action="version",
                         version=version_text())
     parser.add_argument("--setup", action="store_true", help="run the provider setup wizard (including Nous Portal)")
-            parser.add_argument("--upgrade", action="store_true", help="fetch the latest B3 from GitHub and update")
+    parser.add_argument("--upgrade", action="store_true", help="fetch the latest B3 from GitHub and update")
     parser.add_argument("--no-upgrade", action="store_true",
                         help="skip the automatic upgrade check this run")
     parser.add_argument("--ask", metavar="MESSAGE",
