@@ -495,3 +495,173 @@ def backend_conformance(backend) -> dict:
         checks["describe"] = False
     checks["ok"] = bool(checks.get("echo") and checks.get("describe"))
     return checks
+
+
+# --- Lane 8: wire the audit helpers into every run (they were unused) ---
+_FORBIDDEN_DOCKER_ARGS = ("--privileged", "--cap-add", "--device", "--pid",
+    "--ipc", "--uts", "--cgroupns", "-v", "--volume", "--mount",
+    "--network", "--net", "--userns", "--security-opt", "--runtime")
+
+
+def validate_docker_args(extra_args) -> tuple:
+    """extra_args must not undo the sandbox (privileged, mounts, host net)."""
+    checked = []
+    for arg in extra_args or ():
+        text = str(arg)
+        head = text.split("=", 1)[0]
+        if head in _FORBIDDEN_DOCKER_ARGS or text.startswith("--cap-add"):
+            raise BackendError("refusing unsafe docker argument: %s" % text)
+        checked.append(text)
+    return tuple(checked)
+
+
+def validate_network(network) -> str:
+    name = str(network or "none").strip()
+    if name == "host" or name.startswith(("container:", "service:", "ns:")):
+        raise BackendError("refusing docker network %r; use none, bridge, or a named network" % name)
+    if not re.match(r"^[A-Za-z0-9][A-Za-z0-9_.-]*$", name):
+        raise BackendError("invalid docker network: %r" % name)
+    return name
+
+
+_orig_guard_mounts = guard_mounts
+
+
+def guard_mounts(mounts):
+    checked = _orig_guard_mounts(mounts)
+    home = os.path.realpath(os.path.expanduser("~"))
+    out = []
+    for host_path, container_path in checked:
+        real = os.path.realpath(host_path)
+        for blocked in (home, os.path.join(home, ".ssh"), os.path.join(home, ".aws"),
+                        os.path.join(home, ".gnupg"), os.path.join(home, ".config"),
+                        "/etc", "/root", "/proc", "/sys", "/dev"):
+            if real == blocked or real.startswith(blocked + os.sep):
+                raise BackendError("refusing unsafe docker mount: %s" % host_path)
+        target = str(container_path)
+        if not target.startswith("/") or target in ("/", "/etc", "/usr", "/bin", "/proc", "/sys"):
+            raise BackendError("refusing unsafe container mount path: %s" % target)
+        out.append((real, target))
+    return tuple(out)
+
+
+_orig_docker_argv = DockerBackend._argv
+
+
+def _docker_argv(self, command, env):
+    self.mounts = guard_mounts(self.mounts)
+    self.extra_args = validate_docker_args(self.extra_args)
+    self.network = validate_network(self.network)
+    return _orig_docker_argv(self, command, env)
+
+
+DockerBackend._argv = _docker_argv
+
+_orig_singularity_argv = SingularityBackend._argv
+
+
+def _singularity_argv(self, command, env):
+    if self.image.startswith("-"):
+        raise BackendError("invalid singularity image name")
+    argv, use_shell = _orig_singularity_argv(self, command, env)
+    if env:
+        # Explicit env only; the inherited environment is scrubbed in run().
+        prefix = "".join("export %s=%s; " % (k, shlex.quote(env[k])) for k in sorted(env))
+        argv = argv[:-1] + [prefix + argv[-1]]
+    return argv, use_shell
+
+
+SingularityBackend._argv = _singularity_argv
+
+_orig_run = BaseBackend.run
+
+
+def _run(self, command, timeout=None, cwd=None, env=None):
+    # Scrub credential-looking variables from the child environment while
+    # preserving variables the caller passed explicitly for this command.
+    # The original run() builds the child env from os.environ, so swap it
+    # for the duration and always restore it.
+    explicit = _clean_env(env)
+    saved = dict(os.environ)
+    try:
+        scrubbed = scrub_env(saved, allow=tuple(explicit))
+        scrubbed.update(explicit)
+        os.environ.clear()
+        os.environ.update(scrubbed)
+        result = _orig_run(self, command, timeout=timeout, cwd=cwd, env=env)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    try:
+        from .security import redact_secrets
+        result.stdout = truncate_output(redact_secrets(result.stdout or ""))
+        result.stderr = truncate_output(redact_secrets(result.stderr or ""))
+    except Exception:
+        result.stdout = truncate_output(result.stdout or "")
+        result.stderr = truncate_output(result.stderr or "")
+    return result
+
+
+BaseBackend.run = _run
+
+
+def doctor_backends(env=None) -> list:
+    """Availability report for every backend; runs nothing."""
+    source = os.environ if env is None else env
+    rows = []
+    for kind in KNOWN_BACKENDS + UNAVAILABLE_BACKENDS:
+        cfg = config_from_env(source)
+        cfg.kind = kind
+        try:
+            backend = make_backend(cfg)
+            rows.append({"kind": kind, "available": bool(backend.available()),
+                         "enabled": bool(backend.enabled), "detail": backend.describe()})
+        except BackendError as exc:
+            rows.append({"kind": kind, "available": False, "enabled": False,
+                         "detail": str(exc)})
+    return rows
+
+
+_orig_config_from_env = config_from_env
+
+
+def config_from_env(env=None):
+    cfg = _orig_config_from_env(env)
+    source = os.environ if env is None else env
+    mounts = str(source.get("B3_DOCKER_MOUNTS") or "").strip()
+    if mounts:
+        pairs = []
+        for item in mounts.split(";"):
+            host, sep, target = item.partition(":")
+            if not sep or not host.strip() or not target.strip():
+                raise BackendError("B3_DOCKER_MOUNTS entries must be host:container")
+            pairs.append((host.strip(), target.strip()))
+        cfg.mounts = guard_mounts(pairs)
+    return cfg
+
+
+__all__ = __all__ + ["scrub_env", "guard_mounts", "truncate_output",
+    "backend_conformance", "validate_docker_args", "validate_network",
+    "doctor_backends", "UNAVAILABLE_BACKENDS"]
+
+
+def guard_mounts(mounts):
+    # Home itself is blocked, but a project folder under home is the
+    # normal workspace mount; credential dirs are blocked with subpaths.
+    checked = _orig_guard_mounts(mounts)
+    home = os.path.realpath(os.path.expanduser("~"))
+    out = []
+    for host_path, container_path in checked:
+        real = os.path.realpath(host_path)
+        if real == home:
+            raise BackendError("refusing unsafe docker mount: %s" % host_path)
+        for blocked in (os.path.join(home, ".ssh"), os.path.join(home, ".aws"),
+                        os.path.join(home, ".gnupg"), os.path.join(home, ".config"),
+                        "/etc", "/root", "/proc", "/sys", "/dev"):
+            if real == blocked or real.startswith(blocked + os.sep):
+                raise BackendError("refusing unsafe docker mount: %s" % host_path)
+        target = str(container_path)
+        if not target.startswith("/") or target in ("/", "/etc", "/usr", "/bin", "/proc", "/sys"):
+            raise BackendError("refusing unsafe container mount path: %s" % target)
+        out.append((real, target))
+    return tuple(out)
