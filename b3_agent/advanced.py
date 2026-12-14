@@ -36,7 +36,7 @@ ADVANCED_COMMANDS: Dict[str, str] = {
     "/proposals": "learning proposals", "/voice": "voice status",
     "/speak": "speak text", "/transcribe": "transcribe audio",
     "/browser": "browser tool", "/screenshot": "screenshot tool", "/toolsets": "enable or disable toolsets",
-    "/approval": "approval policy (ask/ask-write-run/trusted)", "/audit": "approval audit log", "/backup": "create a private backup",
+    "/approval": "approval policy (ask/ask-write-run/trusted)", "/audit": "approval audit log", ""/disconnect": "disconnect a provider (/disconnect [provider])", "/mcp": "MCP servers (list/add/remove/tools)", "/sessions": "list or resume sessions", "/model": "show or switch model (/model [name])", "/exit": "exit B3", "/backup"": "create a private backup",
 }
 
 def _save_config(agent: Any) -> None:
@@ -87,7 +87,7 @@ def _lane_command(agent, command, arg):
             action, _, rest = arg.partition(" ")
             handler = getattr(module, action + "_proposal", None)
             return str(handler(rest.strip())) if handler else "Use /proposals approve|reject <id>"
-        return str(func(arg.split())) if command in ("/eval", "/batch") and arg else "Usage: " + command + " <input file> [options]" if command in ("/eval", "/batch") else str(func(arg) if arg else func())
+        return str(func(arg.split())) if command in ("/eval", "/batch") and arg else ((str(func(arg)) if arg else str(func())) if command not in ("/eval", "/batch") else "Usage: " + command + " <input file> [options]" if command in ("/eval", "/batch") else str(func(arg) if arg else func())
     except TypeError:
         return str(func())
     except Exception as exc:
@@ -344,3 +344,67 @@ def handle_advanced(agent: Any, command: str, arg: str) -> Optional[str]:
                 from .plugin_sources import CapabilityGrants, PluginState, discover_all; sources = discover_all(); grants = CapabilityGrants(data_dir() / "plugin-grants.json"); state = PluginState(data_dir() / "plugin-state.json"); action = parts[0].lower() if parts else "list"; name = parts[1].split()[0] if len(parts) > 1 and parts[1].split() else ""; return ((grants.grant(sources[name], parts[1].split()[1:] or sources[name].capabilities), state.set_enabled(name, True), "Granted " + ", ".join(parts[1].split()[1:] or sources[name].capabilities) + " to " + name + "; enabled.")[2] if action == "grant" and name in sources else (grants.revoke(name), state.set_enabled(name, False), "Revoked grants for " + name + "; disabled.")[2] if action == "revoke" and name else chr(10).join(grants.consent_summary(sources[name])) + chr(10) + "Run /plugins grant " + name + " to consent and enable, or /plugins revoke " + name + " to revoke." if action == "consent" and name in sources else "Unknown plugin: " + name + ". Discovered: " + ", ".join(sources) if action in ("grant", "consent") else manager.describe() + chr(10) + "Discovered:" + chr(10) + chr(10).join(item.name + " (" + item.kind + "): " + "; ".join(grants.consent_summary(item)) for item in sources.values()) + chr(10) + "Enabled in state: " + ", ".join(sorted(state.enabled)) + chr(10) + "Use /plugins consent <name>, /plugins grant <name> [capabilities...], /plugins revoke <name>.")
                 if command == "/gateway": return gateway_status() if gateway_status else "Gateway unavailable. Start it with: B3 gateway"
             return None
+
+
+# Hermes hermes_cli/commands.py parity: one registry drives /help and
+# dispatch (renamed hermes -> B3; see NOTICE.md). Commands below map to
+# existing B3 session/config/scheduler behaviour.
+ADVANCED_COMMANDS.update({
+    "/status": "show provider, model and session status",
+    "/history": "show conversation history",
+    "/clear": "clear conversation (alias of /new)",
+    "/reset": "reset conversation (alias of /new)",
+    "/cron": "scheduled tasks (alias of /schedule)",
+    "/version": "show B3 version",
+    "/commands": "list slash commands",
+    "/whoami": "show current provider and model",
+    "/title": "show or set session title",
+})
+_handle_advanced_core = handle_advanced
+
+
+def handle_advanced(agent, raw):
+    text = (raw or "").strip()
+    if not text.startswith("/"):
+        return _handle_advanced_core(agent, raw)
+    parts = text.split(None, 1)
+    command = parts[0].lower()
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    config = agent.config
+    if command in ("/exit", "/quit"):
+        agent.stop_requested = True
+        return "Goodbye."
+    if command in ("/clear", "/reset"):
+        return _handle_advanced_core(agent, "/new")
+    if command == "/cron":
+        return _handle_advanced_core(agent, "/schedule" + (" " + arg if arg else ""))
+    if command in ("/sessions", "/resume"):
+        if arg:
+            return _handle_advanced_core(agent, "/session " + arg)
+        history = agent.session.history_text() if hasattr(agent, "session") else ""
+        return "Sessions: current conversation below. Resume with /session <id>.\n" + (history or "(no messages yet)")
+    if command == "/model":
+        if arg:
+            config.model = arg
+            _save_config(agent)
+            return "Model set to " + arg + " (provider: " + str(config.provider) + ")."
+        return "Provider: %s\nModel: %s\nUse /models to list models, /model <name> to switch." % (config.provider, config.model)
+    if command in ("/status", "/whoami"):
+        messages = len(getattr(agent.session, "messages", []) or []) if hasattr(agent, "session") else 0
+        return "B3 status\nProvider: %s\nModel: %s\nBase URL: %s\nMessages: %d" % (config.provider, config.model, config.base_url, messages)
+    if command == "/history":
+        return agent.session.history_text() or "(no messages yet)"
+    if command == "/version":
+        try:
+            from . import __version__
+            return "B3 " + str(__version__)
+        except Exception:
+            return "B3 (version unknown)"
+    if command == "/commands":
+        return "\n".join(sorted(ADVANCED_COMMANDS))
+    if command == "/title":
+        if arg:
+            agent.session_title = arg
+            return "Session title set to: " + arg
+        return "Session title: " + str(getattr(agent, "session_title", "(untitled)"))
+    return _handle_advanced_core(agent, raw)
