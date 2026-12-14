@@ -203,3 +203,11 @@ def render_login(message: str = "") -> str:
 
 
 __all__ = ["CSS", "JS", "NAV_ITEMS", "render_login", "render_shell"]
+
+# Hermes-parity sections (see dashboard.py EXTRA_SECTIONS).
+NAV_ITEMS = NAV_ITEMS + (
+    ('cron', 'Cron', '/cron', 'Scheduled jobs'),
+    ('logs', 'Logs', '/logs', 'Recent log lines (redacted)'),
+    ('config', 'Config', '/config', 'Settings presence, masked'),
+    ('gateway', 'Gateway', '/gateway', 'Platforms, pairing, home'),
+)
