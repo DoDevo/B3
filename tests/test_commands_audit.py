@@ -44,7 +44,7 @@ HERMES_CLI = (
     "sessions insights claw version update uninstall acp profile completion "
     "dashboard logs prompt-size pairing webhook kanban project computer-use "
     "auth secrets send proxy lsp hooks journey skin moa fallback pets "
-    "approvals bundles serve migrate import export"
+    "approvals bundles serve migrate import export browser clipboard cloud codex-runtime connectors console egress gui monitoring pause peer security slack vault verify webapp worktree"
 ).split()
 
 HERMES_FLAGS = (
@@ -128,8 +128,8 @@ class HelpVsDispatch(unittest.TestCase):
         cls.tmp.cleanup()
 
     def test_inventory_is_well_formed(self):
-        self.assertEqual(len(HERMES_SLASH), 90)
-        self.assertEqual(len(set(HERMES_SLASH)), 90)
+        self.assertEqual(len(HERMES_SLASH), 89)
+        self.assertEqual(len(set(HERMES_SLASH)), 89)
         self.assertEqual(len(set(HERMES_CLI)), len(HERMES_CLI))
 
     def test_help_enumerates_every_command_once(self):
