@@ -422,12 +422,12 @@ def render_skill_body(body, skill_dir="", session_id="", run_inline_shell=False,
     return text
 
 
-def supporting_files(skill_dir):
+def supporting_files(skill_dir):  # Hermes agent/skill_commands.py _supporting_files parity for B3 (MIT; see NOTICE.md)
     base = Path(skill_dir)
     out = {}
     for name in SKILL_SUPPORT_DIRS:
         folder = base / name
-        out[name] = sorted(str(p.relative_to(base)) for p in folder.rglob("*")
+        out[name] = sorted(p.relative_to(base).as_posix() for p in folder.rglob("*")
                            if p.is_file() and not p.is_symlink()) if folder.is_dir() else []
     return out
 
