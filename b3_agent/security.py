@@ -654,3 +654,212 @@ def doctor_checks(data_dir=None):
 
 
 __all__ = __all__ + ["verify_audit_chain"]
+
+# --- Lane 10: security/approval/secrets + performance (append-only) ---
+# Header/JSON/cookie forms the assigned-secret pattern missed: a quoted key
+# or an X-Api-Key header has no bare key=value for it to match.
+for _kind, _regex in [
+    ("cookie-header", r"(?i)(?:(?:cookie|set-cookie)\s*:\s*)([^\r\n]{8,})"),
+    ("api-key-header", r"(?i)(?:(?:x-api-key|x-auth-token|api-key|apikey)\s*:\s*)([^\s\"',;]{8,})"),
+    ("auth-header", r"(?i)(?:authorization\s*:\s*(?:basic|bearer|token|digest)\s+)([A-Za-z0-9._~+/=-]{8,})"),
+    ("json-secret", r"""(?i)(?:["'](?:api[_-]?key|access[_-]?token|refresh[_-]?token|auth[_-]?token|client[_-]?secret|password|passwd|secret)["']\s*:\s*["'])([^"']{4,})"""),
+    ("quoted-secret", r"""(?i)(?:\b(?:password|passwd|client[_-]?secret|api[_-]?key|access[_-]?token|secret)\s*[:=]\s*["'])([^"']{4,})"""),
+    ("sshpass", r"(?i)(?:sshpass\s+-p\s*['\"]?)([^\s'\"]{4,})"),
+    ("curl-user", r"(?:\s-u\s+|--user[= ])(?:[^\s:'\"]+:)([^\s'\"]{4,})"),
+]:
+    _PATTERNS.insert(0, (_kind, re.compile(_regex), 1))
+
+_lane10_redact_secrets = redact_secrets
+
+
+def redact_secrets(text, extra_values=()):
+    """Also scrub explicitly listed short secrets (PINs) and URL-encoded
+    forms of known secrets, which the plain >=4-char replace missed."""
+    out = _lane10_redact_secrets(text, extra_values)
+    extras = sorted({str(v) for v in (extra_values or ()) if v}, key=len, reverse=True)
+    if not extras:
+        return out
+    from urllib.parse import quote, quote_plus
+
+    for value in extras:
+        for variant in {value, quote(value, safe=""), quote_plus(value)}:
+            if len(variant) >= 2 and variant not in REDACTED:
+                out = out.replace(variant, REDACTED)
+    return out
+
+
+_lane10_redact_value = redact_value
+
+
+def redact_value(value, extra_values=()):
+    """Redact secret-bearing dict keys too; handle bytes/set values that
+    previously passed through untouched into logs and audit rows."""
+    if isinstance(value, (bytes, bytearray)):
+        return redact_secrets(bytes(value).decode("utf-8", "replace"), extra_values)
+    if isinstance(value, (set, frozenset)):
+        return {redact_value(item, extra_values) for item in value}
+    if isinstance(value, dict):
+        return {
+            (redact_secrets(k, extra_values) if isinstance(k, str) else k): (
+                REDACTED if isinstance(k, str) and _SENSITIVE_KEY.search(k) and v
+                else redact_value(v, extra_values)
+            )
+            for k, v in value.items()
+        }
+    return _lane10_redact_value(value, extra_values)
+
+
+_lane10_classify = classify_command
+_SECRET_ENV_RE = re.compile(
+    r"(?i)(?:\$\{?|%)(?:\w*(?:api[_-]?key|access[_-]?token|auth[_-]?token|secret|password|passwd|credential|private[_-]?key)\w*)(?:\}|%)"
+)
+_TOKEN_PRINT_RE = re.compile(
+    r"(?i)\b(?:gh\s+auth\s+token|gcloud\s+auth\s+print-access-token|az\s+account\s+get-access-token"
+    r"|aws\s+configure\s+get\s+\S*secret\S*|git\s+credential\s+fill|security\s+find-(?:generic|internet)-password"
+    r"|cmdkey\s+/list|kubectl\s+config\s+view\s+--raw|vault\s+(?:read|kv\s+get))\b"
+)
+_CRED_READ_RE = re.compile(
+    r"(?i)\b(?:cat|head|tail|less|more|type|get-content|base64|xxd|od|grep|cp|scp|strings)\b[^\n;|&]*"
+    r"(?:\.env\.(?!example\b|sample\b|template\b)[\w.-]+|[\w.-]+\.(?:pem|key|p12|pfx|keystore|kdbx)\b|/proc/(?:self|\d+)/environ\b)"
+)
+
+
+def classify_command(command):
+    """Secret exfiltration the verb lists rated low: echo $API_KEY,
+    cat .env.local / key.pem, and token-printing CLIs (gh auth token)."""
+    risk = _lane10_classify(command)
+    if risk.level is RiskLevel.HIGH:
+        return risk
+    text = str(command or "")
+    reasons = []
+    if _TOKEN_PRINT_RE.search(text):
+        reasons.append("command prints a stored credential")
+    if _CRED_READ_RE.search(text):
+        reasons.append("reads a credential file")
+    if _SECRET_ENV_RE.search(text) and re.search(
+        r"(?i)\b(?:echo|printf|cat|print|write-host|curl|wget|invoke-webrequest|invoke-restmethod|nc|netcat)\b", text
+    ):
+        reasons.append("expands a secret environment variable to output or network")
+    if not reasons:
+        return risk
+    return CommandRisk(risk.command, RiskLevel.HIGH, tuple(dict.fromkeys(risk.reasons + tuple(reasons))))
+
+
+_lane10_is_allowlisted = is_allowlisted
+
+
+def is_allowlisted(command, patterns):
+    """A bare * (or a pattern embedding a live secret) must never
+    auto-approve; session rules already reject both, allowlists did not."""
+    safe = [
+        p for p in (patterns or ())
+        if str(p).strip() not in ("*", "**") and not scan_secrets(str(p))
+    ]
+    return _lane10_is_allowlisted(command, safe)
+
+
+_lane10_scan_before_write = scan_before_write
+
+
+def scan_before_write(path, content):
+    """Credential-file variants (.env.local, *.pem/key/p12, .pypirc)
+    were writable without a finding; placeholder templates stay allowed."""
+    findings = _lane10_scan_before_write(path, content)
+    name = Path(str(path)).name.lower().rstrip(". ")
+    text = str(content or "")
+    if not text.strip() or any(f.kind == "sensitive-file" for f in findings):
+        return findings
+    env_variant = name.startswith(".env.") and name not in (".env.example", ".env.sample", ".env.template")
+    key_file = name.endswith((".pem", ".key", ".p12", ".pfx", ".keystore", ".kdbx"))
+    named = name in (".pypirc", "auth.json", ".dockerconfigjson", "wallet.dat") or (
+        name.endswith(".json") and ("service-account" in name or "credentials" in name)
+    )
+    if key_file and "BEGIN CERTIFICATE" in text and "PRIVATE KEY" not in text and not findings:
+        key_file = False  # public certificate, not a secret
+    if env_variant and not findings:
+        values = [
+            line.split("=", 1)[1].strip().strip("'\"")
+            for line in text.splitlines()
+            if "=" in line and not line.lstrip().startswith("#")
+        ]
+        if values and all(not v or v.lower().startswith(("your-", "your_", "example", "changeme", "placeholder", "<", "${")) for v in values):
+            env_variant = False
+    if env_variant or key_file or named:
+        return [SecretFinding("sensitive-file", 1, 1, 0, 0), *findings]
+    return findings
+
+
+_lane10_mark_untrusted = mark_untrusted
+
+
+def mark_untrusted(content, source="external"):
+    """Source labels are attacker-influenced too: strip newlines/brackets
+    so a label cannot break out of the fence header line."""
+    safe = re.sub(r"[\r\n<>\[\]]+", " ", str(source or "external")).strip()[:80] or "external"
+    return _lane10_mark_untrusted(content, safe)
+
+
+_lane10_audit_record = AuditLog.record
+
+
+def _audit_record(self, event, subject="", decision="", actor="b3", metadata=None):
+    """Redact every audit field (not just subject/metadata) and stop
+    callers forging the hash-chain _prev link via metadata."""
+    meta = dict(metadata or {})
+    meta.pop("_prev", None)
+    meta.pop("_hash", None)
+    return _lane10_audit_record(
+        self, redact_secrets(str(event))[:120], subject,
+        redact_secrets(str(decision))[:120], redact_secrets(str(actor))[:80], meta,
+    )
+
+
+AuditLog.record = _audit_record
+_lane10_audit_read = AuditLog.read
+
+
+def _audit_read(self, limit=50):
+    """Tail-read the audit log instead of loading a file that grows
+    forever into memory on every doctor/status check."""
+    path = getattr(self, "path", None) or getattr(self, "_path", None)
+    try:
+        size = Path(path).stat().st_size if path else 0
+    except OSError:
+        size = 0
+    if not path or size <= 262144:
+        return _lane10_audit_read(self, limit)
+    rows = []
+    with open(path, "rb") as handle:
+        handle.seek(size - 262144)
+        tail = handle.read().decode("utf-8", "replace")
+    for line in tail.splitlines()[1:]:
+        try:
+            rows.append(json.loads(line))
+        except ValueError:
+            continue
+    return rows[-max(0, int(limit)):] if limit else []
+
+
+AuditLog.read = _audit_read
+_lane10_filter = RedactingFilter.filter
+
+
+def _filter(self, record):
+    """Pre-format tracebacks redacted; formatters otherwise render
+    exc_info (with any secret in the message) after filters run."""
+    ok = _lane10_filter(self, record)
+    exc_info = getattr(record, "exc_info", None)
+    if exc_info and exc_info[0] is not None and not getattr(record, "exc_text", None):
+        import traceback as _traceback
+
+        record.exc_text = redact_secrets(
+            "".join(_traceback.format_exception(*exc_info)), self._extras
+        )
+    return ok
+
+
+RedactingFilter.filter = _filter
+CommandRisk.__repr__ = lambda self: (
+    f"CommandRisk(level={self.level!r}, reasons={self.reasons!r}, "
+    f"command={redact_secrets(self.command)[:200]!r})"
+)
