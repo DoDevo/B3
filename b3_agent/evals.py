@@ -288,3 +288,27 @@ def run_repeated(cases: list[EvalCase], responder: Responder, repeats: int = 3) 
             "mean_score": round(sum(scores) / len(scores), 6),
             "min_score": min(scores), "max_score": max(scores),
             "flaky_cases": flaky, "last_report": reports[-1]}
+
+
+# --- Lane 7 parity: pass@k / eval summary (original B3 code) ---
+def _result_passed(item):
+    if isinstance(item, dict):
+        return bool(item.get("passed") or item.get("ok") or item.get("score") == 1)
+    return bool(getattr(item, "passed", False))
+
+def pass_at_k(results, k=1):
+    rows = list(results or [])
+    if not rows:
+        return {"k": k, "total": 0, "pass_at_k": 0.0}
+    groups = {}
+    for item in rows:
+        key = item.get("id") or item.get("case_id") or "case" if isinstance(item, dict) else getattr(item, "id", "case")
+        groups.setdefault(key, []).append(_result_passed(item))
+    solved = sum(1 for vals in groups.values() if any(vals[:max(1, int(k))]))
+    return {"k": int(k), "total": len(groups), "solved": solved, "pass_at_k": round(solved / len(groups), 4)}
+
+def eval_summary(results):
+    rows = list(results or [])
+    passed = sum(1 for item in rows if _result_passed(item))
+    lat = sorted(float(item.get("latency_ms") or 0) for item in rows if isinstance(item, dict))
+    return {"total": len(rows), "passed": passed, "failed": len(rows) - passed, "pass_rate": round(passed / len(rows), 4) if rows else 0.0, "latency_ms_p50": lat[len(lat) // 2] if lat else 0.0, "latency_ms_p95": lat[min(len(lat) - 1, int(len(lat) * 0.95))] if lat else 0.0}
