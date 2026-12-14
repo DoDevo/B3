@@ -233,9 +233,9 @@ _CATALOGUE = [
     _p("meta-ai", "Meta AI", "https://api.meta.ai/v1", "", "api_key",
        "https://api.meta.ai", "MODEL_API_KEY", "",
        aliases=("meta", "llama-api"), extra_env=("META_API_KEY",)),
-    _p("nebius", "Nebius Token Factory", "https://api.tokenfactory.nebius.com/v1", "",
+    _p("nebius-token-factory", "Nebius Token Factory", "https://api.tokenfactory.nebius.com/v1", "",
        "api_key", "https://console.nebius.com", "NEBIUS_API_KEY", "",
-       aliases=("nebius-token-factory", "token-factory")),
+       aliases=("nebius", "token-factory")),
     _p("novita", "Novita AI", "https://api.novita.ai/openai", "", "api_key",
        "https://novita.ai", "NOVITA_API_KEY", ""),
     _p("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1", "", "api_key",
@@ -250,9 +250,9 @@ _CATALOGUE = [
        "api_key", "https://platform.stepfun.ai", "STEPFUN_API_KEY",
        "Step Plan endpoint; set STEPFUN_BASE_URL for the pay-as-you-go endpoint.",
        aliases=("step", "stepfun-ai"), base_env=("STEPFUN_BASE_URL",)),
-    _p("tencent", "Tencent TokenHub", "https://tokenhub.tencentmaas.com/v1", "",
+    _p("tencent-tokenhub", "Tencent TokenHub", "https://tokenhub.tencentmaas.com/v1", "",
        "api_key", "https://cloud.tencent.com", "TENCENT_TOKENHUB_API_KEY", "",
-       aliases=("tencent-tokenhub", "tokenhub"), extra_env=("TENCENT_API_KEY",)),
+       aliases=("tencent", "tokenhub"), extra_env=("TENCENT_API_KEY",)),
     _p("upstage", "Upstage", "https://api.upstage.ai/v1", "", "api_key",
        "https://console.upstage.ai", "UPSTAGE_API_KEY", "", aliases=("solar",)),
     _p("vertex", "Google Vertex AI", "https://aiplatform.googleapis.com/v1", "", "gcp",
@@ -331,7 +331,7 @@ def _is_private_host(host: str) -> bool:
         return True
     try:
         ip = ipaddress.ip_address(host)
-    except ValueError:
+    except ValueError as exc:
         return False
     return ip.is_private or ip.is_loopback or ip.is_link_local
 
@@ -403,8 +403,8 @@ def apply_profile(_config_or_profile: Any, name: Any = None, api_key: str = "", 
     config.provider = profile.name
     try:
         config.base_url = resolve_base_url(profile, base_url, environ)
-    except ValueError:
-        if base_url:
+    except ValueError as exc:
+        if base_url or "invalid AWS region" in str(exc):
             raise
         config.base_url = ""  # caller must prompt; never keep the old one
     config.api_key = key
