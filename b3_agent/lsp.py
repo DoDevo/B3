@@ -543,3 +543,123 @@ __all__ = ["Checker", "Diagnostic", "DiagnosticsService",
            "load_checkers", "main", "normalize_severity",
            "parse_diagnostics", "python_syntax_diagnostics",
            "run_checkers", "summarize", "uri_for_path"]
+
+
+# Real stdio LSP client (Hermes parity: language servers, not only
+# external checker commands). Original B3 implementation.
+import threading as _th
+_SEV = {1: 'error', 2: 'warning', 3: 'information', 4: 'hint'}
+def _frame(obj):
+    body = json.dumps(obj).encode()
+    return b'Content-Length: %d\r\n\r\n' % len(body) + body
+def _read_frame(stream):
+    length = None
+    while True:
+        line = stream.readline()
+        if not line:
+            return None
+        line = line.strip()
+        if not line:
+            break
+        if line.lower().startswith(b'content-length:'):
+            length = int(line.split(b':', 1)[1])
+    if length is None:
+        return None
+    data = stream.read(length)
+    return json.loads(data.decode('utf-8', 'replace')) if data else None
+class LspClient:
+    """Minimal LSP client: initialize, didOpen, publishDiagnostics,
+    shutdown/exit. Works with pyright, typescript-language-server,
+    gopls, rust-analyzer etc. when installed."""
+    def __init__(self, command, cwd=None, timeout=15.0):
+        self.command = list(command); self.cwd = cwd or os.getcwd()
+        self.timeout = timeout; self.proc = None; self._id = 0
+        self.diagnostics = {}; self._cond = _th.Condition()
+    def start(self):
+        self.proc = subprocess.Popen(self.command, stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, cwd=self.cwd)
+        _th.Thread(target=self._pump, daemon=True).start()
+        root = uri_for_path(self.cwd)
+        self.request('initialize', {'processId': os.getpid(), 'rootUri': root,
+            'capabilities': {'textDocument': {'publishDiagnostics': {}}},
+            'workspaceFolders': [{'uri': root, 'name': os.path.basename(self.cwd)}]})
+        self.notify('initialized', {})
+        return self
+    def _pump(self):
+        while self.proc and self.proc.stdout:
+            try:
+                msg = _read_frame(self.proc.stdout)
+            except Exception:
+                return
+            if msg is None:
+                return
+            if msg.get('method') == 'textDocument/publishDiagnostics':
+                p = msg.get('params') or {}
+                with self._cond:
+                    self.diagnostics[p.get('uri', '')] = p.get('diagnostics') or []
+                    self._cond.notify_all()
+            elif 'id' in msg:
+                with self._cond:
+                    self.diagnostics.setdefault('_replies', {})[msg['id']] = msg
+                    self._cond.notify_all()
+    def _send(self, obj):
+        self.proc.stdin.write(_frame(obj)); self.proc.stdin.flush()
+    def notify(self, method, params):
+        self._send({'jsonrpc': '2.0', 'method': method, 'params': params})
+    def request(self, method, params):
+        self._id += 1; rid = self._id
+        self._send({'jsonrpc': '2.0', 'id': rid, 'method': method, 'params': params})
+        with self._cond:
+            self._cond.wait_for(lambda: rid in self.diagnostics.get('_replies', {}), self.timeout)
+        return (self.diagnostics.get('_replies', {}).pop(rid, {}) or {}).get('result')
+    def check_file(self, path, wait=5.0):
+        uri = uri_for_path(path)
+        try:
+            text = open(path, encoding='utf-8', errors='replace').read()
+        except OSError:
+            text = ''
+        self.notify('textDocument/didOpen', {'textDocument': {'uri': uri,
+            'languageId': language_id_for(path), 'version': 1, 'text': text}})
+        with self._cond:
+            self._cond.wait_for(lambda: uri in self.diagnostics, wait)
+        out = []
+        for d in self.diagnostics.get(uri, []):
+            rng = (d.get('range') or {}).get('start') or {}
+            out.append(Diagnostic(path=os.path.abspath(path),
+                line=int(rng.get('line', 0)) + 1,
+                column=int(rng.get('character', 0)) + 1,
+                severity=_SEV.get(d.get('severity'), 'warning'),
+                message=str(d.get('message') or ''),
+                code=str(d.get('code') or ''), source=str(d.get('source') or 'lsp')))
+        self.notify('textDocument/didClose', {'textDocument': {'uri': uri}})
+        return out
+    def close(self):
+        if not self.proc:
+            return
+        try:
+            self.request('shutdown', None); self.notify('exit', None)
+            self.proc.wait(timeout=3)
+        except Exception:
+            try:
+                self.proc.kill()
+            except Exception:
+                pass
+        self.proc = None
+    def __enter__(self):
+        return self.start()
+    def __exit__(self, *exc):
+        self.close()
+def lsp_server_diagnostics(command, paths, cwd=None, timeout=15.0):
+    """Run a real language server over paths; [] if it cannot start."""
+    try:
+        client = LspClient(command, cwd=cwd, timeout=timeout).start()
+    except Exception:
+        return []
+    try:
+        out = []
+        for p in paths:
+            out.extend(client.check_file(p))
+        return out
+    finally:
+        client.close()
+__all__ += ['LspClient', 'lsp_server_diagnostics']
