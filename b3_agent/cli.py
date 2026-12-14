@@ -18,7 +18,7 @@ from urllib.parse import urlparse
 from . import __version__
 from .agent import Agent
 from .client import APIClient, APIError, parse_sse_line
-from .config import DEFAULT_BASE_URL, DEFAULT_MODEL, SETUP_TEXT, Config
+from .config import DEFAULT_BASE_URL, DEFAULT_MODEL, SETUP_TEXT, Config; from .connect import connect_instructions, connect_provider
 from .platform_detect import describe as describe_platform
 from .platform_detect import detect_platform
 from .prompt import Prompt, complete, filter_commands
