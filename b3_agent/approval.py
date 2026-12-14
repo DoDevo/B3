@@ -665,7 +665,7 @@ def _session_add(rules, kind, pattern, *, note=""):
 
 def _session_add_never_star(self, pattern, action=Decision.ALLOW, *, ttl_seconds=None, max_uses=None, note=""):
     if action is Decision.ALLOW and str(pattern or "").strip() == "*":
-        return _session_add_core(self, "\\x00never-match", action, ttl_seconds=ttl_seconds, max_uses=max_uses, note=note or "bare * ignored")
+        raise ValueError("a bare '*' session rule would allow everything; name a specific command")  # Hermes approval session rules for B3 (MIT; see NOTICE.md)
     return _session_add_core(self, pattern, action, ttl_seconds=ttl_seconds, max_uses=max_uses, note=note)
 
 
