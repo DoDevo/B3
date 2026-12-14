@@ -58,7 +58,7 @@ class AcpTests(unittest.TestCase):
         self.assertEqual(result["protocolVersion"], 1)
         self.assertEqual(result["agentInfo"]["name"], "b3")
         caps = result["agentCapabilities"]
-        self.assertFalse(caps["loadSession"])
+        self.assertTrue(caps["loadSession"])
         self.assertTrue(caps["promptCapabilities"]["embeddedContext"])
         self.assertFalse(caps["promptCapabilities"]["image"])
 
@@ -299,3 +299,19 @@ class LspServiceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Lane4AcpLspTests(unittest.TestCase):
+    def test_acp_load_session_capability(self):
+        server = make_server()
+        result = call(server, 'initialize', {})
+        caps = result['result']['agentCapabilities']
+        self.assertTrue(caps['loadSession'])
+    def test_lsp_frame_round_trip(self):
+        from b3_agent.lsp import LspClient, _frame, _read_frame
+        self.assertTrue(hasattr(LspClient, 'check_file'))
+        stream = io.BytesIO(_frame({'jsonrpc': '2.0', 'id': 1}))
+        self.assertEqual(_read_frame(stream)['id'], 1)
+    def test_lsp_missing_server_is_empty(self):
+        from b3_agent.lsp import lsp_server_diagnostics
+        self.assertEqual(lsp_server_diagnostics(['b3-no-such-lsp-server'], []), [])
