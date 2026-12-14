@@ -1,4 +1,4 @@
-"""Conversation session: history, usage, persistence, export (original code).
+"""Conversation session: history, usage, persistence, export (adapted from Hermes, renamed for B3).
 
 Hermes-parity surface: timestamped session ids, unique sanitized titles,
 source/model/cwd/parent-lineage metadata, pin/archive flags, turn undo/redo,
@@ -7,6 +7,16 @@ optional secret redaction. The JSON file remains the portable snapshot;
 the SQLite StateDB mirror is written only for the default session path
 (or an explicitly supplied db_path), never as a side effect of saving to
 an unrelated custom path.
+
+Adapted from NousResearch/hermes-agent gateway/session.py; Hermes
+names renamed to B3.
+
+MIT License. Copyright (c) 2025 Nous Research. Permission is hereby
+granted, free of charge, to use, copy, modify, merge, publish,
+distribute, sublicense and/or sell copies of the Software, subject to
+including the copyright and permission notices in all copies or
+substantial portions; the Software is provided "AS IS", without
+warranty of any kind. Full text: hermes-agent LICENSE.
 """
 from __future__ import annotations
 
@@ -130,11 +140,25 @@ class Session:
         self.messages = _clean_messages(self.messages)
         self.prompt_tokens = _int(self.prompt_tokens)
         self.completion_tokens = _int(self.completion_tokens)
-        self.total_tokens = _int(self.total_tokens) or (
-            self.prompt_tokens + self.completion_tokens)
+        self.total_tokens = max(
+            _int(self.total_tokens), self.prompt_tokens + self.completion_tokens
+        )
         self.title = sanitize_title(self.title)
         self.id = str(self.id or new_session_id())
-        self.updated_at = self.updated_at or self.created_at; self.usage_text = lambda: "Tokens: prompt=%s completion=%s total=%s" % (self.prompt_tokens, self.completion_tokens, self.total_tokens)
+        self.updated_at = self.updated_at or self.created_at
+
+    def usage_text(self):
+        return "Tokens: prompt=%s completion=%s total=%s" % (
+            self.prompt_tokens,
+            self.completion_tokens,
+            self.total_tokens,
+        )
+
+    def __len__(self):
+        return len(self.messages)
+
+    def __iter__(self):
+        return iter(list(self.messages))
 
     # -- conversation -----------------------------------------------------
     def add(self, role, content, **extra):
