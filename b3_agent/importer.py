@@ -109,7 +109,7 @@ def _tree_items(plan, source_root, dest_root, kind, include_secrets, suffixes=No
         _item(plan, kind, path, _dest_for(dest_root / relative), "copy")
 
 
-def _plan_home(plan, source, dest, include_secrets, prefix=""):
+def _plan_home(plan, source, dest, include_secrets, prefix="", dry_run=False):
     for name in ("config.yaml", "config.yml"):
         candidate = source / name
         if candidate.is_file() and not candidate.is_symlink():
@@ -157,19 +157,19 @@ def _plan_home(plan, source, dest, include_secrets, prefix=""):
     state_db = source / "state.db"
     if state_db.is_file() and not state_db.is_symlink():
         _item(plan, "database", state_db,
-              dest / "sessions" / "imported-hermes", "convert",
-              "sessions converted to JSON and imported into B3 StateDB")
+              dest / "sessions" / "imported-hermes",              "skip" if dry_run else "convert",
+              "dry run: database conversion skipped; re-run with --yes to convert "              "sessions into B3 StateDB" if dry_run else              "sessions converted to JSON and imported into B3 StateDB")
     for db in sorted(source.glob("*.db")):
         if db.name != "state.db":
             _item(plan, "database", db, "", "skip",
                   "unknown binary database not converted")
 
 
-def plan_import(hermes_home=None, data_dir=None, include_secrets=False):
+def plan_import(hermes_home=None, data_dir=None, include_secrets=False, dry_run=False):
     source = Path(hermes_home) if hermes_home else default_hermes_home()
     dest = _data_dir(data_dir)
     plan = {"hermes_home": str(source), "data_dir": str(dest),
-            "include_secrets": bool(include_secrets), "items": [], "warnings": []}
+            "include_secrets": bool(include_secrets), "dry_run": bool(dry_run),            "items": [], "warnings": []}
     if not source.is_dir():
         plan["warnings"].append("Hermes home not found: " + str(source))
         return plan
@@ -179,14 +179,14 @@ def plan_import(hermes_home=None, data_dir=None, include_secrets=False):
             return plan
     except OSError:
         pass
-    _plan_home(plan, source, dest, include_secrets)
+    _plan_home(plan, source, dest, include_secrets, dry_run=dry_run)
     profiles = source / "profiles"
     if profiles.is_dir() and not profiles.is_symlink():
         for profile in sorted(p for p in profiles.iterdir()
                               if p.is_dir() and not p.is_symlink()):
             safe = re.sub(r"[^A-Za-z0-9_.-]+", "-", profile.name)
             _plan_home(plan, profile, dest / "profiles" / safe,
-                       include_secrets, prefix="")
+                       include_secrets, prefix="", dry_run=dry_run)
     return plan
 
 
@@ -429,14 +429,14 @@ def _atomic_copy(source, target, include_secrets=False):
 def run_import(hermes_home=None, data_dir=None, dry_run=False,
                include_secrets=False, backup=True):
     dest = _data_dir(data_dir)
-    plan = plan_import(hermes_home, dest, include_secrets)
+    plan = plan_import(hermes_home, dest, include_secrets, dry_run=dry_run)
     report = {"dry_run": bool(dry_run), "backup": None, "copied": [],
               "skipped": [], "warnings": list(plan["warnings"]),
               "memory_entries_added": 0, "sessions_imported": 0, "plan": plan}
     if plan["warnings"] and not plan["items"]:
         raise ImporterError(plan["warnings"][0])
     if dry_run:
-        report["skipped"] = [dict(i, action="skip") for i in plan["items"] if i["action"] == "skip" or i["kind"] == "database"]
+        report["skipped"] = [i for i in plan["items"] if i["action"] == "skip"]
         return report
     if include_secrets:
         report["warnings"].append(SECRET_WARNING)
