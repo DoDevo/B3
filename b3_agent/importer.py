@@ -436,7 +436,7 @@ def run_import(hermes_home=None, data_dir=None, dry_run=False,
     if plan["warnings"] and not plan["items"]:
         raise ImporterError(plan["warnings"][0])
     if dry_run:
-        report["skipped"] = [i for i in plan["items"] if i["action"] == "skip"]
+        [i.update(action="skip") for i in plan["items"] if i["kind"] == "database"]; report["skipped"] = [i for i in plan["items"] if i["action"] == "skip"]
         return report
     if include_secrets:
         report["warnings"].append(SECRET_WARNING)
