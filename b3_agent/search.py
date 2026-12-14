@@ -708,3 +708,30 @@ def write_export(path, text):
 __all__ = ["SearchError", "SearchIndex", "build_index", "collect_documents",
            "export_all", "export_results", "export_session", "format_results",
            "index_stats", "list_sessions", "search_documents", "write_export"]
+
+
+# -- prune / reload (split 3/5; adapted from Hermes session search,
+# renamed for B3; MIT, see the header of this file) -----------------------
+def _search_reload(self):
+    """Reload the index from its sources (alias for rebuild)."""
+    return self.rebuild()
+
+
+def _search_prune_sessions(self, older_than_days=90, keep=0,
+                           dry_run=False, db=None, **kw):
+    """Prune old sessions, then reload so search never returns them.
+
+    Delegates to b3_agent.session.prune_sessions (test_lane6 semantics:
+    pinned and the newest ``keep``/``keep_recent`` survive). Returns the
+    pruned session ids; a dry run changes neither store nor index.
+    """
+        from .session import prune_sessions as _prune
+        ids = _prune(db, older_than_days=older_than_days, keep=keep,
+                     dry_run=dry_run, **kw)
+        if ids and not dry_run:
+            self.rebuild()
+        return ids
+
+
+SearchIndex.reload = _search_reload
+SearchIndex.prune_sessions = _search_prune_sessions
