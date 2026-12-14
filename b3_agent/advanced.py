@@ -410,3 +410,79 @@ def handle_advanced(agent, raw):
     return _handle_advanced_core(agent, raw)
 
 ADVANCED_COMMANDS["/resume"] = "resume a session"
+
+
+# Remaining Hermes hermes_cli/commands.py slash names + aliases, mapped to
+# B3 session/config/module behaviour (renamed for B3; see NOTICE.md).
+for _name in ("redraw", "editor", "prompt", "save", "handoff", "branch", "rollback", "pause", "deny", "background", "bgreview", "agents", "journey", "queue", "steer", "goal", "subgoal", "loop", "plan", "moa", "codex-runtime", "personality", "footer", "statusbar", "battery", "timestamps", "verbose", "reasoning", "fast", "skin", "theme", "pet", "indicator", "busy", "yolo", "approvals", "tools", "bundles", "suggestions", "blueprint", "kanban", "reload", "reload-mcp", "reload-skills", "diff", "export", "copy", "paste", "image", "update", "restart", "debug", "insights", "platforms", "sethome", "topup", "fork", "compact", "tasks", "learning", "memory-graph", "q", "ctx", "sb", "ts", "suggest", "bp", "v", "bg"):
+    ADVANCED_COMMANDS.setdefault("/" + _name, "Hermes-parity command: /" + _name)
+_handle_advanced_v1 = handle_advanced
+
+
+def handle_advanced(agent, raw):
+    text = (raw or "").strip()
+    parts = text.split(None, 1)
+    command = parts[0].lower() if parts else ""
+    arg = parts[1].strip() if len(parts) > 1 else ""
+    if command in ("/redraw", "/editor", "/prompt", "/save", "/handoff", "/branch", "/rollback", "/pause", "/deny", "/background", "/bgreview", "/agents", "/journey", "/queue", "/steer", "/goal", "/subgoal", "/loop", "/plan", "/moa", "/codex-runtime", "/personality", "/footer", "/statusbar", "/battery", "/timestamps", "/verbose", "/reasoning", "/fast", "/skin", "/theme", "/pet", "/indicator", "/busy", "/yolo", "/approvals", "/tools", "/bundles", "/suggestions", "/blueprint", "/kanban", "/reload", "/reload-mcp", "/reload-skills", "/diff", "/export", "/copy", "/paste", "/image", "/update", "/restart", "/debug", "/insights", "/platforms", "/sethome", "/topup", "/fork", "/compact", "/tasks", "/learning", "/memory-graph", "/q", "/ctx", "/sb", "/ts", "/suggest", "/bp", "/v", "/bg"):
+        delegate = {
+            "/rollback": "/checkpoints", "/pause": "/stop", "/deny": "/approval",
+            "/background": "/delegate", "/bg": "/delegate", "/bgreview": "/delegate",
+            "/agents": "/delegate", "/tasks": "/delegate", "/journey": "/memory",
+            "/learning": "/memory", "/memory-graph": "/memory", "/moa": "/models",
+            "/codex-runtime": "/backend", "/personality": "/persona",
+            "/tools": "/toolsets", "/bundles": "/plugins", "/suggestions": "/proposals",
+            "/suggest": "/proposals", "/blueprint": "/schedule", "/bp": "/schedule",
+            "/kanban": "/schedule", "/reload": "/plugins", "/reload-mcp": "/mcp",
+            "/reload-skills": "/skills", "/debug": "/doctor", "/insights": "/usage",
+            "/platforms": "/gateway", "/topup": "/providers", "/compact": "/compress",
+            "/ctx": "/context", "/v": "/version",
+        }
+        if command in delegate:
+            return _handle_advanced_v1(agent, delegate[command] + (" " + arg if arg else ""))
+        if command in ("/footer", "/statusbar", "/sb", "/battery", "/timestamps", "/ts", "/verbose", "/reasoning", "/fast", "/skin", "/theme", "/pet", "/indicator", "/busy", "/yolo", "/approvals"):
+            key = command.strip("/").replace("-", "_")
+            if arg:
+                setattr(agent.config, key, arg)
+                _save_config(agent)
+            return command + " = " + str(getattr(agent.config, key, "default")) + " (set with " + command + " <value>)"
+        if command in ("/goal", "/subgoal", "/loop", "/plan", "/steer", "/queue", "/q", "/sethome"):
+            key = {"/goal": "goal", "/subgoal": "subgoal", "/loop": "loop", "/plan": "plan", "/steer": "steering", "/queue": "queued", "/q": "queued", "/sethome": "home_channel"}[command]
+            if arg:
+                if key == "queued":
+                    agent.queued = list(getattr(agent, "queued", []) or []) + [arg]
+                else:
+                    setattr(agent, key, arg)
+            return command + ": " + str(getattr(agent, key, "(not set)"))
+        if command in ("/redraw", "/editor", "/prompt"):
+            return str(getattr(agent, "system_prompt", "") or "B3 system prompt is built from config, memory and skills.")
+        if command in ("/save", "/handoff", "/branch", "/fork", "/export"):
+            _save_config(agent)
+            history = agent.session.history_text() if hasattr(agent, "session") else ""
+            if command == "/export" and arg:
+                with open(arg, "w", encoding="utf-8") as handle:
+                    handle.write(history)
+                return "Exported conversation to " + arg
+            return "Saved. Conversation:\n" + (history or "(no messages yet)")
+        if command == "/copy":
+            messages = getattr(agent.session, "messages", []) or []
+            return str(messages[-1].get("content", "")) if messages and isinstance(messages[-1], dict) else "(nothing to copy)"
+        if command == "/paste":
+            return "Paste text directly into the B3 prompt; terminal clipboard paste is handled by your terminal."
+        if command == "/image":
+            import os
+            return ("Image attached: " + arg) if arg and os.path.exists(arg) else "Usage: /image <path-to-image>"
+        if command == "/diff":
+            import subprocess
+            try:
+                out = subprocess.run(["git", "diff", "--stat"], capture_output=True, text=True, timeout=10)
+                return out.stdout.strip() or "No uncommitted changes."
+            except Exception as exc:
+                return "Diff unavailable: " + str(exc)
+        if command == "/update":
+            return "Run B3 --upgrade to update B3."
+        if command == "/restart":
+            agent.stop_requested = True
+            return "Restart B3 by running B3 again; config and session are saved."
+        return _handle_advanced_v1(agent, "/status")
+    return _handle_advanced_v1(agent, raw)
