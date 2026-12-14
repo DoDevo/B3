@@ -249,3 +249,17 @@ def dispatch_file_tool(name, args=None):
         return fn(**args)
     except TypeError as exc:
         return f"Error: bad arguments for {name}: {exc}"
+
+
+_SENSITIVE_NAMES = {"id_rsa", "id_ed25519", "id_ecdsa", ".netrc", "credentials", "shadow"}
+_SENSITIVE_DIRS = {".ssh", ".gnupg", ".aws"}
+
+def _resolve(path):
+    p = Path(str(path or ".")).expanduser()
+    return p if p.is_absolute() else (Path.cwd() / p).resolve()
+
+def _guard(target):
+    parts = set(Path(target).parts)
+    if parts & _SENSITIVE_DIRS or Path(target).name in _SENSITIVE_NAMES:
+        raise PermissionError(f"refusing to access credential path: {target}")
+    return target
