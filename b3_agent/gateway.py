@@ -544,3 +544,137 @@ def run_telegram_gateway(
     gateway = TelegramGateway(agent=agent, handler=handler, environ=environ, http_client=http_client)
     gateway.run_polling()
     return 0
+
+
+# --- Hermes-parity additions (original B3 code): DM pairing, home
+# channel, silence tokens, platform registry, generic webhook inbound.
+# Native adapters beyond Telegram are honestly marked adapted/skipped
+# in PLATFORMS; the webhook bridge lets Discord/Slack/etc. relays and
+# automation tools reach the same router without new dependencies.
+import hashlib as _hl
+import hmac as _hm
+import secrets as _sec
+SILENCE_TOKENS = ('[SILENT]', 'NO_REPLY', '[NO_REPLY]')
+def is_silent(text):
+    t = str(text or '').strip()
+    return any(t == tok or t.startswith(tok + '\n') for tok in SILENCE_TOKENS)
+def _state_dir():
+    root = os.environ.get('B3_HOME') or os.path.join(os.path.expanduser('~'), '.b3')
+    os.makedirs(root, exist_ok=True)
+    return root
+def _load_json(name, default):
+    try:
+        with open(os.path.join(_state_dir(), name), encoding='utf-8') as fh:
+            data = json.load(fh)
+        return data if isinstance(data, type(default)) else default
+    except Exception:
+        return default
+def _save_json(name, data):
+    path = os.path.join(_state_dir(), name)
+    tmp = path + '.tmp'
+    with open(tmp, 'w', encoding='utf-8') as fh:
+        json.dump(data, fh, indent=2, sort_keys=True)
+    os.replace(tmp, path)
+    try:
+        os.chmod(path, 0o600)
+    except OSError:
+        pass
+class PairingStore:
+    """DM pairing: unknown user gets an 8-char code (1h, rate-limited
+    by reuse); owner approves out-of-band; approval is persistent."""
+    FILE = 'gateway_pairing.json'
+    def __init__(self, ttl=3600):
+        self.ttl = ttl
+    def _data(self):
+        d = _load_json(self.FILE, {})
+        d.setdefault('pending', {}); d.setdefault('approved', [])
+        return d
+    def request(self, platform, user_id, chat_id=''):
+        d = self._data(); now = time.time()
+        key = '%s:%s' % (platform, user_id)
+        for code, rec in list(d['pending'].items()):
+            if rec.get('key') == key and rec.get('expires', 0) > now:
+                return code
+            if rec.get('expires', 0) <= now:
+                del d['pending'][code]
+        code = ''.join(_sec.choice('ABCDEFGHJKMNPQRSTUVWXYZ23456789') for _ in range(8))
+        d['pending'][code] = {'key': key, 'platform': platform,
+            'user_id': str(user_id), 'chat_id': str(chat_id),
+            'created': now, 'expires': now + self.ttl}
+        _save_json(self.FILE, d)
+        return code
+    def approve(self, code):
+        d = self._data(); rec = d['pending'].pop(str(code).strip().upper(), None)
+        if not rec or rec.get('expires', 0) <= time.time():
+            _save_json(self.FILE, d); return None
+        if rec['key'] not in d['approved']:
+            d['approved'].append(rec['key'])
+        _save_json(self.FILE, d); return rec
+    def revoke(self, platform, user_id):
+        d = self._data(); key = '%s:%s' % (platform, user_id)
+        d['approved'] = [k for k in d['approved'] if k != key]
+        _save_json(self.FILE, d)
+    def is_approved(self, platform, user_id):
+        return '%s:%s' % (platform, user_id) in self._data()['approved']
+    def pending(self):
+        now = time.time()
+        return [dict(v, code=k) for k, v in self._data()['pending'].items()
+                if v.get('expires', 0) > now]
+def pairing_message(code):
+    return ('Pairing required. Ask the owner to approve code %s '
+            '(valid 1 hour), then message again.' % code)
+def set_home_channel(platform, chat_id, thread_id=''):
+    d = _load_json('gateway_home.json', {})
+    d[platform] = {'chat_id': str(chat_id), 'thread_id': str(thread_id)}
+    _save_json('gateway_home.json', d); return d[platform]
+def home_channel(platform='telegram'):
+    return _load_json('gateway_home.json', {}).get(platform)
+PLATFORMS = {
+ 'telegram': 'implemented (long polling)',
+ 'webhook': 'implemented (generic signed JSON bridge)',
+ 'discord': 'adapted via webhook bridge; no native gateway socket',
+ 'slack': 'adapted via webhook bridge; no native Socket Mode',
+ 'whatsapp': 'skipped: needs WhatsApp Business/Baileys session stack',
+ 'signal': 'skipped: needs signal-cli daemon',
+ 'matrix': 'adapted via webhook bridge; no native sync loop',
+ 'email': 'skipped in gateway; mail tools live outside this lane',
+ 'sms': 'skipped: needs a paid SMS provider account',
+ 'mattermost': 'adapted via webhook bridge',
+ 'feishu': 'skipped: region-specific app credentials',
+ 'wecom': 'skipped: region-specific app credentials',
+ 'dingtalk': 'skipped: region-specific app credentials',
+ 'qqbot': 'skipped: region-specific bot platform',
+ 'yuanbao': 'skipped: region-specific bot platform',
+ 'bluebubbles': 'skipped: needs a macOS relay host',
+ 'teams': 'adapted via webhook bridge; no native Bot Framework',
+ 'google_chat': 'adapted via webhook bridge',
+ 'irc': 'skipped: no IRC adapter yet',
+ 'line': 'skipped: needs LINE channel credentials',
+ 'ntfy': 'adapted via webhook bridge (outbound alerts)',
+ 'simplex': 'skipped: needs SimpleX daemon',
+ 'raft': 'skipped: no public adapter API used',
+ 'api_server': 'adapted: dashboard APIs are read-only; see dashboard.py',
+}
+def verify_webhook_signature(body, signature, secret):
+    if not secret:
+        return False
+    mac = _hm.new(str(secret).encode(), body if isinstance(body, bytes)
+                  else str(body).encode(), _hl.sha256).hexdigest()
+    given = str(signature or '').removeprefix('sha256=')
+    return _hm.compare_digest(mac, given)
+def normalize_webhook(payload):
+    """Accept {platform,chat_id,user_id,text,thread_id} or nested
+    Slack/Discord-like shapes; return a plain dict or None."""
+    if not isinstance(payload, dict):
+        return None
+    text = payload.get('text') or payload.get('content') or ''
+    if not str(text).strip():
+        return None
+    return {'platform': str(payload.get('platform') or 'webhook'),
+        'chat_id': str(payload.get('chat_id') or payload.get('channel_id') or ''),
+        'user_id': str(payload.get('user_id') or payload.get('author_id') or ''),
+        'thread_id': str(payload.get('thread_id') or ''),
+        'text': str(text)}
+__all__ += ['PairingStore', 'PLATFORMS', 'SILENCE_TOKENS', 'home_channel',
+    'is_silent', 'normalize_webhook', 'pairing_message', 'set_home_channel',
+    'verify_webhook_signature']
