@@ -24,6 +24,10 @@ jobs:
             python-version: "3.12"
           - os: windows-latest
             python-version: "3.12"
+          - os: ubuntu-latest
+            python-version: "3.13"
+          - os: macos-latest
+            python-version: "3.12"
     env:
       B3_API_KEY: ""
       OPENROUTER_API_KEY: ""
@@ -56,3 +60,5 @@ jobs:
           fi
           echo "$output" | grep -qi "API key" || { echo "Refusal did not mention the API key"; exit 1; }
           echo "No-key refusal verified (exit $code)"
+
+          
