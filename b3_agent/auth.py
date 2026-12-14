@@ -353,7 +353,7 @@ def device_code_login(provider: str, client_id: str, device_url: str,
                       token_url: str, scope: str = "",
                       store: Optional[CredentialStore] = None,
                       opener: Optional[Callable[..., Any]] = None,
-                      print_fn: Callable[[str], Any] = print,
+                      print_fn: Any = None, show: Any = None,
                       sleep: Callable[[float], Any] = time.sleep,
                       open_browser: bool = True,
                       timeout: float = 30) -> Dict[str, Any]:
@@ -378,7 +378,7 @@ def device_code_login(provider: str, client_id: str, device_url: str,
         expires_in = max(interval, float(start.get("expires_in") or 600))
     except (TypeError, ValueError):
         interval, expires_in = 5.0, 600.0
-    print_fn("Open %s and enter code %s" % (verify, user_code))
+    print_fn = print_fn or show or print; print_fn("Open %s and enter code %s" % (verify, user_code))
     if open_browser:
         try:
             webbrowser.open(verify)
