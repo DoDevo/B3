@@ -140,3 +140,40 @@ them:
    provider=profile.name)` so Anthropic/Azure headers and local
    placeholders are handled; surface its `RuntimeError` message as-is
    (it never contains the key).
+
+
+## OpenRouter: verified free tool-capable models
+
+B3 does **not** default to `openrouter/free`: that id is a router whose
+models-API description says it "selects free models at random", so the
+routed model may not support tool calls. Instead the OpenRouter default
+is a concrete model verified against the public models API
+(`GET https://openrouter.ai/api/v1/models`, no key needed for listing;
+each model also checked at `/api/v1/models/<id>/endpoints`).
+
+Verified 2026-12-14 — pricing `prompt`/`completion` both `"0"` and
+`tools` + `tool_choice` in `supported_parameters`, ranked by OpenRouter
+top-weekly use among free tool-capable models:
+
+| Rank | Model | Context | Weekly tokens |
+| --- | --- | --- | --- |
+| 1 (default, newest: 2026-12-08) | `meta/muse-ember-1.1:free` | 1,048,576 | 16.3T |
+| 2 | `nvidia/nemotron-3-ultra-550b-a55b:free` | 1,000,000 | 3.97T |
+| 3 | `nvidia/nemotron-3.5-super-vl:free` | 1,000,000 | 2.46T |
+
+These live in `OPENROUTER_RECOMMENDED_FREE_MODELS` /
+`OPENROUTER_DEFAULT_MODEL` in `b3_agent/providers.py` and are shown by
+the provider listing and doctor. The free catalogue churns, so treat the
+list as a dated snapshot: `list_model_details(...)` keeps
+pricing/`supported_parameters` from `/models`,
+`rank_free_tool_models(details)` re-ranks live free tool-capable models
+(newest first, routers/`~latest` aliases excluded), and
+`recommended_models("openrouter")` returns the picker order. Model-picker
+wiring (core lane) should prefer these details over bare `list_models`
+ids for OpenRouter so non-tool models can be warned about in the picker.
+
+Choosing `openrouter/free` explicitly, or any model whose `/models`
+record lacks `tools` in `supported_parameters`
+(`tool_capability_warning(provider, model, details)`), produces a
+warning at connect time and in doctor, because B3 tool calls may fail
+on such a model.
