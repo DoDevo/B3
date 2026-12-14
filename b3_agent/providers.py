@@ -546,10 +546,12 @@ def ping_provider(base_url: str, api_key: str = "", timeout: float = 15,
 
 
 def _is_retryable(exc: BaseException) -> bool:
-    text = "%s %s" % (type(exc).__name__, exc)
-    if re.search(r"\b(400|401|403|404|422)\b", text):
+    text = "%s %s %s" % (type(exc).__name__, exc, getattr(exc, "status", getattr(exc, "status_code", getattr(exc, "code", ""))))
+    if re.search(r"\b(400|401|403|404|422)|unauthori[sz]ed|forbidden|authentication|invalid.{0,24}(api.?key|token|credential)|permission denied\b", text):
         return False
-    return bool(re.search(r"\b(408|409|425|429|5\d\d)\b|timeout|timed out|temporar|rate.?limit|overloaded|connection", text, re.I))
+    if isinstance(exc, (TimeoutError, ConnectionError, OSError)):
+        return True
+    return bool(re.search(r"\b(408|409|425|429|5\d\d)\b|timeout|timed out|temporar|rate.?limit|overloaded|connection|\bdown\b|unavailable|network|broken pipe|reset by peer|refused|gateway|internal server|try again|eof occurred|name resolution|dns", text, re.I))
 
 
 def chat_with_fallback(config: Any, messages: Any,

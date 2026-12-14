@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 from typing import Any, Dict, Optional
-from .auth import CredentialStore
+from .auth import CredentialStore, device_code_flow, device_flow
 from .checkpoints import CheckpointStore, format_toolsets, normalise_policy, parse_toolsets
 from .compress import budget_status, compress_messages, make_api_summariser, messages_tokens
 try:
@@ -14,7 +14,7 @@ from .mcp import McpManager
 from .platform_detect import data_dir
 from .plugins import WARNING as PLUGIN_WARNING, PluginManager, parse_enabled
 from .profiles import ProfileStore
-from .providers import PROFILES, apply_profile, describe_providers, doctor_report, get_profile, list_models
+from .providers import PROFILES, apply_profile, chat_with_fallback, describe_providers, doctor_report, get_profile, list_models
 from .scheduler import Scheduler
 from .search import SearchIndex, export_session, format_results
 from .skill_admin import SkillUsage, format_validation, validate_skill

@@ -386,7 +386,7 @@ def device_code_login(provider: str, client_id: str, device_url: str,
             pass  # the printed URL/code are the fallback
     deadline = time.time() + expires_in
     while time.time() < deadline:
-        sleep(interval)
+        sleep(min(interval, max(0.0, deadline - time.time())))
         payload = _post_form(token_url, {
             "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
             "device_code": device_code,
@@ -576,7 +576,7 @@ def disconnect(config: Any, store: Optional[CredentialStore] = None,
 
 __all__ = [
     "AuthError", "CredentialStore", "auth_status_all", "authorization_url",
-    "canonical_provider", "connected_status", "device_code_login",
+    "canonical_provider", "connected_status", "device_code_login", "device_code_flow", "device_flow",
     "disconnect", "exchange_code", "is_expired", "mask_secret", "pkce_pair",
     "refresh_token", "resolve_credential", "save_token", "store_token",
 ]
@@ -589,20 +589,20 @@ def device_code_flow(device_url, token_url, client_id, *, scope="", opener=None,
     post = opener or (lambda url, data: _post_form(url, data))
     payload = post(device_url, {"client_id": client_id, **({"scope": scope} if scope else {})})
     if not isinstance(payload, dict) or not payload.get("device_code"):
-        raise AuthError("Device authorization failed: " + str((payload or {}).get("error") or payload))
+        raise AuthError("Device authorization failed: " + str(payload.get("error") if isinstance(payload, dict) else payload))
     verify = payload.get("verification_uri_complete") or payload.get("verification_uri") or payload.get("verification_url") or ""
     user_code = str(payload.get("user_code") or "")
-    (webbrowser.open(verification_url) if open_browser else None); (show or print_fn)("Open " + str(verify) + (" and enter code " + user_code if user_code else "") + " to approve sign-in.")
-    interval = max(0.0, float(payload.get("interval") or 5))
-    deadline = time.time() + float(timeout or payload.get("expires_in") or 900)
+    ((open_browser(verify) if callable(open_browser) else webbrowser.open(verify)) if open_browser else None); (show or print_fn or (lambda *a: None))("Open " + str(verify) + (" and enter code " + user_code if user_code else "") + " to approve sign-in.")
+    interval = max(0.0, float(payload.get("interval") if payload.get("interval") not in (None, "") else 5))
+    deadline = time.time() + float(timeout if timeout is not None else (payload.get("expires_in") if payload.get("expires_in") not in (None, "") else 900))
     while True:
         if time.time() >= deadline:
             raise AuthError("Device authorization timed out; run /connect again.")
-        sleep(interval)
+        sleep(min(interval, max(0.0, deadline - time.time())))
         token = post(token_url, {"grant_type": "urn:ietf:params:oauth:grant-type:device_code", "device_code": payload["device_code"], "client_id": client_id})
         if isinstance(token, dict) and token.get("access_token"):
             return token
-        error = str((token or {}).get("error") or "")
+        error = str(token.get("error") or "") if isinstance(token, dict) else ""
         if error == "authorization_pending":
             continue
         if error == "slow_down":
@@ -611,6 +611,7 @@ def device_code_flow(device_url, token_url, client_id, *, scope="", opener=None,
         raise AuthError("Device authorization failed: " + (error or str(token)))
 
 
+device_flow = device_code_flow
 _refresh_token_store = refresh_token
 
 
@@ -622,7 +623,7 @@ def refresh_token(store, provider="", token_url="", client_id="", client_secret=
             data["client_secret"] = client_id
         payload = post(store, data)
         if not isinstance(payload, dict) or not payload.get("access_token"):
-            raise AuthError("Token refresh failed: " + str((payload or {}).get("error") or payload))
+            raise AuthError("Token refresh failed: " + str(payload.get("error") if isinstance(payload, dict) else payload))
         payload.setdefault("refresh_token", token_url)
         return payload
     return _refresh_token_store(store, provider, token_url, client_id, client_secret, opener)
