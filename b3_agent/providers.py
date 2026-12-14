@@ -113,7 +113,7 @@ _CATALOGUE = [
        "your portal password.", aliases=("nous-portal", "portal", "nousresearch")),
     _p("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "meta/muse-ember-1.1:free",
        "api_key", "https://openrouter.ai/keys", "OPENROUTER_API_KEY",
-       "One key, many models; free models end with :free. Default is Muse Ember 1.1 (free), which supports tools; openrouter/free may route to models without tool support.",
+       "One key, many models; free models end with :free. Default meta/muse-ember-1.1:free verified free + tool-capable 2026-12-14 (alternatives: nvidia/nemotron-3-ultra-550b-a55b:free, nvidia/nemotron-3.5-super-vl:free); openrouter/free may route to models without tool support.",
        base_env=("OPENROUTER_BASE_URL",)),
     _p("openai", "OpenAI", "https://api.openai.com/v1", "", "api_key",
        "https://platform.openai.com/api-keys", "OPENAI_API_KEY", "",
@@ -409,7 +409,7 @@ def apply_profile(_config_or_profile: Any, name: Any = None, api_key: str = "", 
         config.base_url = ""  # caller must prompt; never keep the old one
     config.api_key = key
     config.model = str(model or "").strip() or profile.default_model
-    return "Connected %s (%s)" % (profile.label, profile.name)
+    return _connected_message(profile, config.model)
 
 
 def profile_for_url(url: str) -> Optional[ProviderProfile]:
@@ -595,7 +595,7 @@ def doctor_report(config: Any, ping: Optional[Callable[[Any], Any]] = None,
         if profile.notes:
             lines.append("note: %s" % profile.notes)
     lines.append("base_url: %s" % (getattr(config, "base_url", "") or "(unset)"))
-    lines.append("model: %s" % (getattr(config, "model", "") or "(unset)"))
+    lines.append("model: %s" % (getattr(config, "model", "") or "(unset)")); lines.extend(_doctor_model_lines(provider, config))
     lines.append("api_key: %s" % redact(getattr(config, "api_key", "")))
     if gateway_token:
         lines.append("gateway token: %s" % redact(gateway_token))
@@ -620,7 +620,7 @@ __all__ = [
     "get_profile", "is_placeholder_key", "list_models",
     "normalize_provider_name", "ping_provider", "profile_for_url",
     "provider_names", "redact", "resolve_base_url", "search_profiles",
-    "setup_profiles", "validate_base_url",
+    "setup_profiles", "validate_base_url", "OPENROUTER_DEFAULT_MODEL", "OPENROUTER_FREE_ROUTER", "OPENROUTER_RECOMMENDED_FREE_MODELS", "describe_providers", "is_free_model", "list_model_details", "model_supports_tools", "parse_model_details", "rank_free_tool_models", "recommended_models", "tool_capability_warning",
 ]
 
 
@@ -635,7 +635,7 @@ def describe_providers(config: Any = None) -> str:
         key = "no key needed" if profile.is_local else profile.auth_type
         line = "%s %s - %s (%s)" % (mark, profile.name, profile.label, key)
         if profile.default_model:
-            line += " model: " + profile.default_model
+            line += " model: " + profile.default_model + _recommended_suffix(profile)
         if profile.auth_url:
             line += " sign in: " + profile.auth_url
         lines.append(line)
@@ -653,3 +653,235 @@ def describe_providers(config: Any = None) -> str:
 # THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND.
 # Nous Portal in B3 is a third-party static-API-key flow via
 # https://portal.nousresearch.com, not Hermes Portal OAuth.
+
+
+# OpenRouter free models verified 2026-12-14 against the public models API
+# (GET https://openrouter.ai/api/v1/models and each model's /endpoints
+# record): pricing prompt/completion both "0" and "tools"/"tool_choice"
+# in supported_parameters. Ranked by OpenRouter top-weekly use among free
+# tool-capable models; the first is also the newest of the three
+# (2026-12-08, 1,048,576-token context, 16.3T tokens that week, vs 3.97T
+# and 2.46T for the two Nemotron models). The catalogue default above is
+# OPENROUTER_DEFAULT_MODEL's value. The free catalogue churns, so
+# re-verify before trusting this list; rank_free_tool_models() re-ranks
+# live model details when online.
+OPENROUTER_RECOMMENDED_FREE_MODELS = (
+    "meta/muse-ember-1.1:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+)
+OPENROUTER_DEFAULT_MODEL = OPENROUTER_RECOMMENDED_FREE_MODELS[0]
+# "openrouter/free" is not a model: its models-API description says the
+# router "selects free models at random", so the routed model may lack
+# tool support. B3 never defaults to it and warns if it is chosen.
+OPENROUTER_FREE_ROUTER = "openrouter/free"
+
+
+def recommended_models(provider: Any = "") -> List[str]:
+    """Models B3 recommends for a provider, in picker order."""
+    profile = find_profile(str(getattr(provider, "name", provider) or ""))
+    if profile is not None and profile.name == "openrouter":
+        return list(OPENROUTER_RECOMMENDED_FREE_MODELS)
+    if profile is not None and profile.default_model:
+        return [profile.default_model]
+    return []
+
+
+def parse_model_details(payload: Any) -> List[Dict[str, Any]]:
+    """Model records from a /models payload (id, pricing,
+    supported_parameters, created, context_length), unlike list_models()
+    which keeps only ids. Also accepts a single-model /endpoints record."""
+    items: Any = []
+    if isinstance(payload, dict):
+        data = payload.get("data")
+        if isinstance(data, list):
+            items = data
+        elif isinstance(data, dict):
+            items = [data]
+        else:
+            for field in ("models", "items"):
+                if isinstance(payload.get(field), list):
+                    items = payload[field]
+                    break
+            else:
+                items = [payload] if payload.get("id") else []
+    elif isinstance(payload, list):
+        items = payload
+    return [dict(item) for item in items if isinstance(item, dict) and item.get("id")]
+
+
+def _supported_parameters(details: Any) -> Optional[List[str]]:
+    if isinstance(details, (list, tuple, set, frozenset)):
+        return [str(param) for param in details]
+    if isinstance(details, dict):
+        params = details.get("supported_parameters")
+        if isinstance(params, (list, tuple, set, frozenset)):
+            return [str(param) for param in params]
+        endpoints = details.get("endpoints")
+        if isinstance(endpoints, list):
+            merged: List[str] = []
+            for endpoint in endpoints:
+                for param in _supported_parameters(endpoint) or []:
+                    if param not in merged:
+                        merged.append(param)
+            return merged or None
+    return None
+
+
+def model_supports_tools(details: Any = None) -> Optional[bool]:
+    """True/False from model metadata; None when it says nothing.
+
+    Accepts a models-API record, an endpoint record, or a bare
+    supported_parameters list."""
+    params = _supported_parameters(details)
+    if params is None:
+        return None
+    return "tools" in params
+
+
+def is_free_model(details: Any) -> bool:
+    """True only when pricing is present and prompt+completion are zero."""
+    if not isinstance(details, dict):
+        return False
+    pricing = details.get("pricing")
+    if not isinstance(pricing, dict):
+        endpoints = details.get("endpoints")
+        return isinstance(endpoints, list) and any(
+            is_free_model(endpoint) for endpoint in endpoints
+        )
+    try:
+        return float(pricing.get("prompt", "nan")) == 0 and float(
+            pricing.get("completion", "nan")
+        ) == 0
+    except (TypeError, ValueError):
+        return False
+
+
+def rank_free_tool_models(details: Iterable[Any], limit: int = 5) -> List[str]:
+    """Free, tool-capable model ids from live /models details, newest
+    first, then largest context. Routers and ~latest aliases are excluded:
+    B3 recommends a concrete model, never a blind route."""
+    ranked = []
+    for item in details or []:
+        if not isinstance(item, dict):
+            continue
+        model_id = str(item.get("id") or "").strip()
+        if not model_id or model_id == OPENROUTER_FREE_ROUTER or model_id.startswith("~"):
+            continue
+        if not is_free_model(item) or model_supports_tools(item) is not True:
+            continue
+        try:
+            created = float(item.get("created") or 0)
+        except (TypeError, ValueError):
+            created = 0.0
+        top = item.get("top_provider")
+        try:
+            context = float(
+                item.get("context_length")
+                or (top.get("context_length") if isinstance(top, dict) else 0)
+                or 0
+            )
+        except (TypeError, ValueError):
+            context = 0.0
+        ranked.append((created, context, model_id))
+    ranked.sort(key=lambda row: (row[0], row[1]), reverse=True)
+    ids: List[str] = []
+    for _created, _context, model_id in ranked:
+        if model_id not in ids:
+            ids.append(model_id)
+    return ids[:limit] if limit and limit > 0 else ids
+
+
+def tool_capability_warning(
+    provider: Any = "", model: str = "", details: Any = None
+) -> str:
+    """Warning when a chosen model is known not to support tools, else "".
+
+    Pass the model's /models record as ``details`` to check any model;
+    without it only the random free router is judged (and B3's verified
+    list is known-good), so an unverified model is never falsely accused.
+    """
+    model_id = str(model or "").strip()
+    if model_id == OPENROUTER_FREE_ROUTER:
+        return (
+            "warning: openrouter/free routes to a random free model, which may "
+            "not support tools; use %s instead" % OPENROUTER_DEFAULT_MODEL
+        )
+    if details is None and model_id in OPENROUTER_RECOMMENDED_FREE_MODELS:
+        return ""
+    if model_supports_tools(details) is False:
+        profile = find_profile(str(getattr(provider, "name", provider) or ""))
+        hint = ""
+        if profile is not None and profile.name == "openrouter":
+            hint = "; free tool-capable options: " + ", ".join(
+                OPENROUTER_RECOMMENDED_FREE_MODELS
+            )
+        return (
+            "warning: model %s does not list 'tools' in supported_parameters, "
+            "so B3 tool calls may fail%s" % (model_id or "(unset)", hint)
+        )
+    return ""
+
+
+def list_model_details(
+    base_url: str,
+    api_key: str = "",
+    timeout: float = 15,
+    opener: Optional[Callable[..., Any]] = None,
+    provider: str = "",
+) -> List[Dict[str, Any]]:
+    """Like list_models(), but keeps pricing/supported_parameters so a
+    picker can rank free tool-capable models and warn about the rest.
+    The OpenRouter models API needs no key for this listing."""
+    profile = find_profile(provider) if provider else profile_for_url(str(base_url or ""))
+    if profile is not None and not profile.supports_model_listing:
+        raise RuntimeError(
+            "%s does not offer model listing; type a model name" % profile.label
+        )
+    url = _models_url(base_url)
+    request = urllib.request.Request(url, headers=_auth_headers(profile, api_key))
+    open_fn = opener or urllib.request.urlopen
+    try:
+        with open_fn(request, timeout=timeout) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(
+            "model listing failed: HTTP %s from %s" % (exc.code, url)
+        ) from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise RuntimeError("model listing failed: %s" % type(exc).__name__) from None
+    try:
+        payload = json.loads(
+            raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+        )
+    except (ValueError, TypeError):
+        raise RuntimeError("model listing failed: provider did not return JSON") from None
+    return parse_model_details(payload)
+
+
+def _connected_message(profile: ProviderProfile, model: str) -> str:
+    message = "Connected %s (%s)" % (profile.label, profile.name)
+    warning = tool_capability_warning(profile.name, model)
+    return message + ("\n" + warning if warning else "")
+
+
+def _doctor_model_lines(provider: str, config: Any) -> List[str]:
+    lines: List[str] = []
+    warning = tool_capability_warning(provider, str(getattr(config, "model", "") or ""))
+    if warning:
+        lines.append(warning)
+    profile = find_profile(provider)
+    if profile is not None and profile.name == "openrouter":
+        lines.append(
+            "recommended free tool-capable models: "
+            + ", ".join(OPENROUTER_RECOMMENDED_FREE_MODELS)
+        )
+    return lines
+
+
+def _recommended_suffix(profile: ProviderProfile) -> str:
+    if profile.name != "openrouter":
+        return ""
+    return " recommended free (tool-capable): " + ", ".join(
+        OPENROUTER_RECOMMENDED_FREE_MODELS
+    )
