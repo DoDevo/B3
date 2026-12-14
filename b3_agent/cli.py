@@ -81,7 +81,7 @@ def build_parser():
                         help="ask the AI one question and exit")
     parser.add_argument("--check", action="store_true",
                         help="run a quick self-test (no API key needed)")
-    parser.add_argument("--platform", action="store_true",
+    parser.add_argument("--platform", nargs="?", const=True, default=False, metavar="NAME",
                         help="show detected device and its install steps")
     parser.add_argument("--base-url", metavar="URL",
                         help="custom OpenAI-compatible API base URL")
@@ -472,7 +472,7 @@ def _subcommand(argv):
     if name == "gateway":
         from .gateway import GatewayConfigError, gateway_status, run_telegram_gateway
         if rest and rest[0] == "status":
-            print(gateway_status())
+            from .gateway import gateway_status; print(gateway_status())
             return 0
         try:
             run_telegram_gateway(Agent(config=config))
@@ -629,7 +629,7 @@ def _hermes_cli_command(name, rest, config):
         print(version_text())
         return 0
     if name in ("status", "health"):
-        print(doctor_report(config))
+        from .providers import doctor_report; print(doctor_report(config))
         return 0
     if name == "login":
         return _subcommand_core(["connect"] + list(rest))
@@ -649,7 +649,7 @@ def _hermes_cli_command(name, rest, config):
         print("Uninstall B3 with your package manager (pip uninstall b3-agent). Config stays in ~/.b3.")
         return 0
     if name in ("whatsapp", "whatsapp-cloud", "slack", "telegram", "discord", "signal", "matrix", "email", "sms"):
-        print(gateway_status())
+        from .gateway import gateway_status; print(gateway_status())
         print("Configure the " + name + " gateway in ~/.b3/config.json, then run: B3 gateway")
         return 0
     if name == "send":
