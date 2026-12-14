@@ -603,6 +603,16 @@ class StateDB:
                 (str(session_id) if session_id else None, str(name), str(body),
                  int(priority), 1 if enabled else 0))
 
+    def resolve_rules(self, session_id=None):
+        rows = self.conn.execute("SELECT * FROM session_rules WHERE enabled=1 AND (session_id IS NULL OR session_id=?) ORDER BY priority DESC,name", (session_id,)).fetchall()
+        chosen = {}
+        for row in rows:
+            rule = dict(row)
+            current = chosen.get(rule["name"])
+            if current is None or (rule.get("session_id") and not current.get("session_id")):
+                chosen[rule["name"]] = rule
+        return sorted(chosen.values(), key=lambda r: (-(r.get("priority") or 0), r["name"]))
+
     def get_rules(self, session_id=None, include_disabled=False):
         rows = self.conn.execute(
             "SELECT * FROM session_rules WHERE session_id IS NULL OR session_id=? "
