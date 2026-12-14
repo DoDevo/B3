@@ -379,3 +379,279 @@ class McpManager:
                    arguments: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
         return self.request(server, "prompts/get",
                             {"name": name, "arguments": arguments or {}})
+
+
+# --- Hermes-parity MCP protocol, filtering, rendering and lifecycle (original) ---
+import fnmatch as _fnmatch
+import hashlib as _hashlib3
+import re as _re4
+import time as _time4
+
+SUPPORTED_PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
+
+
+def negotiate_protocol(server_version):
+    if server_version in SUPPORTED_PROTOCOL_VERSIONS:
+        return server_version
+    return PROTOCOL_VERSION
+
+
+def expand_env_value(value, env=None):
+    environ = os.environ if env is None else env
+    def braced(match):
+        name, sep, default = match.group(1).partition(":-")
+        return str(environ.get(name, default if sep else ""))
+    text = _re4.sub(r"\$\{([A-Za-z_][A-Za-z0-9_]*(?::-[^}]*)?)\}", braced, str(value))
+    return _re4.sub(r"\$([A-Za-z_][A-Za-z0-9_]*)",
+                    lambda m: str(environ.get(m.group(1), "")), text)
+
+
+def expand_config_env(node, env=None):
+    if isinstance(node, str):
+        return expand_env_value(node, env=env)
+    if isinstance(node, list):
+        return [expand_config_env(v, env=env) for v in node]
+    if isinstance(node, dict):
+        return {k: expand_config_env(v, env=env) for k, v in node.items()}
+    return node
+
+
+def sanitize_tool_component(value):
+    cleaned = _re4.sub(r"[^A-Za-z0-9_-]", "_", str(value or "")).strip("_")
+    return cleaned or "tool"
+
+
+def safe_tool_name(server, tool):
+    name = "mcp_" + sanitize_tool_component(server) + "_" + sanitize_tool_component(tool)
+    if len(name) <= 64:
+        return name
+    suffix = _hashlib3.sha256(name.encode()).hexdigest()[:8]
+    return name[:55] + "_" + suffix
+
+
+class ToolNameRegistry:
+    def __init__(self):
+        self._by_qualified = {}
+        self._by_pair = {}
+
+    def register(self, server, tool):
+        if (server, tool) in self._by_pair:
+            return self._by_pair[(server, tool)]
+        base = safe_tool_name(server, tool)
+        qualified, counter = base, 2
+        while qualified in self._by_qualified:
+            qualified = base[:60] + "_" + str(counter)
+            counter += 1
+        self._by_qualified[qualified] = (server, tool)
+        self._by_pair[(server, tool)] = qualified
+        return qualified
+
+    def resolve(self, qualified):
+        return self._by_qualified.get(qualified)
+
+
+def _filter_patterns(config):
+    tools_cfg = config.get("tools") if isinstance(config, dict) else None
+    include, exclude = [], []
+    if isinstance(tools_cfg, dict):
+        include = tools_cfg.get("include") or []
+        exclude = tools_cfg.get("exclude") or []
+    include = include or config.get("include_tools") or []
+    exclude = exclude or config.get("exclude_tools") or []
+    return [str(p) for p in include], [str(p) for p in exclude]
+
+
+def tool_matches_filter(tool_name, config=None):
+    include, exclude = _filter_patterns(config or {})
+    if include and not any(_fnmatch.fnmatch(tool_name, p) for p in include):
+        return False
+    return not any(_fnmatch.fnmatch(tool_name, p) for p in exclude)
+
+
+def filter_mcp_tools(tools, config=None):
+    return [t for t in tools if tool_matches_filter(str(t.get("name", "")), config)]
+
+
+def validate_server_config(name, config):
+    problems = []
+    if not isinstance(config, dict):
+        return ["server " + str(name) + ": config must be an object"]
+    if bool(config.get("command")) == bool(config.get("url")):
+        problems.append("server " + str(name) + ": set exactly one of command or url")
+    for key in ("timeout", "connect_timeout", "tool_timeout", "max_lifetime_seconds"):
+        if key in config and (not isinstance(config[key], (int, float)) or config[key] <= 0):
+            problems.append("server " + str(name) + ": " + key + " must be positive")
+    if "max_calls" in config and (not isinstance(config["max_calls"], int) or config["max_calls"] <= 0):
+        problems.append("server " + str(name) + ": max_calls must be a positive integer")
+    for key in ("env", "headers"):
+        if key in config and not isinstance(config[key], dict):
+            problems.append("server " + str(name) + ": " + key + " must be an object")
+    if config.get("transport") not in (None, "stdio", "http", "streamable-http", "sse"):
+        problems.append("server " + str(name) + ": unknown transport " + str(config.get("transport")))
+    return problems
+
+
+def normalize_server_config(config, env=None):
+    normalized = expand_config_env(dict(config or {}), env=env)
+    normalized.setdefault("enabled", True)
+    normalized.setdefault("timeout", 120)
+    normalized.setdefault("connect_timeout", 30)
+    normalized.setdefault("tool_timeout", normalized["timeout"])
+    normalized.setdefault("transport", "stdio" if normalized.get("command") else "http")
+    normalized.setdefault("lazy", False)
+    normalized.setdefault("utility_tools", True)
+    return normalized
+
+
+def servers_from_config(config, env=None):
+    if not isinstance(config, dict):
+        return {}
+    raw = config.get("mcp_servers") or config.get("mcpServers") or config.get("servers") or {}
+    out = {}
+    for name, cfg in raw.items():
+        if isinstance(cfg, dict) and cfg.get("enabled", True) and not cfg.get("disabled"):
+            out[str(name)] = normalize_server_config(cfg, env=env)
+    return out
+
+
+def save_tool_selection(config_path, server, include=None, exclude=None):
+    path = Path(config_path)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except Exception:
+        data = {}
+    servers = data.setdefault("mcpServers", {})
+    entry = servers.setdefault(server, {})
+    entry["tools"] = {"include": list(include or []), "exclude": list(exclude or [])}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return entry["tools"]
+
+
+def render_tool_result(result, max_chars=30000):
+    if not isinstance(result, dict):
+        return str(result)[:max_chars]
+    parts = []
+    for block in result.get("content") or []:
+        if not isinstance(block, dict):
+            parts.append(str(block))
+            continue
+        kind = block.get("type")
+        if kind == "text":
+            parts.append(str(block.get("text") or ""))
+        elif kind in ("image", "audio"):
+            data = str(block.get("data") or "")
+            parts.append("[" + kind + " " + str(block.get("mimeType") or "unknown") +
+                         ", " + str(len(data)) + " base64 chars]")
+        elif kind == "resource_link":
+            parts.append("[resource " + str(block.get("name") or block.get("uri") or "") +
+                         " " + str(block.get("uri") or "") + "]")
+        elif kind == "resource":
+            resource = block.get("resource") or {}
+            parts.append(str(resource.get("text") or ("[resource " + str(resource.get("uri") or "") + "]")))
+        else:
+            parts.append(json.dumps(block, default=str))
+    if result.get("structuredContent") is not None:
+        parts.append(json.dumps(result["structuredContent"], indent=2, default=str))
+    text = "\n".join(p for p in parts if p)
+    if result.get("isError"):
+        text = "MCP tool error: " + text
+    if len(text) > max_chars:
+        text = text[:max_chars] + "\n[truncated " + str(len(text) - max_chars) + " chars]"
+    return text
+
+
+def tool_annotations(tool):
+    ann = tool.get("annotations") if isinstance(tool, dict) else None
+    ann = ann if isinstance(ann, dict) else {}
+    return {"title": ann.get("title") or (tool.get("title") if isinstance(tool, dict) else ""),
+            "read_only": bool(ann.get("readOnlyHint")),
+            "destructive": bool(ann.get("destructiveHint")),
+            "idempotent": bool(ann.get("idempotentHint")),
+            "open_world": bool(ann.get("openWorldHint", True))}
+
+
+def tool_needs_approval(tool, config=None):
+    cfg = config or {}
+    if cfg.get("approval") == "never":
+        return False
+    ann = tool_annotations(tool)
+    if ann["destructive"]:
+        return True
+    return not ann["read_only"] and cfg.get("approval") == "always"
+
+
+def paginate(fetch_page, key, max_pages=50):
+    items, cursor, seen = [], None, set()
+    for _ in range(max_pages):
+        page = fetch_page(cursor) or {}
+        items += [i for i in (page.get(key) or []) if isinstance(i, dict)]
+        cursor = page.get("nextCursor")
+        if not cursor or cursor in seen:
+            break
+        seen.add(cursor)
+    return items
+
+
+def build_client_capabilities(config=None):
+    cfg = config or {}
+    caps = {"roots": {"listChanged": True}}
+    if cfg.get("sampling", True):
+        caps["sampling"] = {}
+    if cfg.get("elicitation", True):
+        caps["elicitation"] = {"form": {}, "url": {}}
+    return caps
+
+
+class ServerRequestHandler:
+    """Sampling, elicitation and roots for server-initiated MCP requests."""
+
+    def __init__(self, roots=(), sampling_handler=None, elicitation_handler=None,
+                 max_sampling_calls=None):
+        self.roots = [{"uri": r if str(r).startswith("file://") else Path(r).as_uri(),
+                       "name": Path(str(r).replace("file://", "")).name} for r in roots]
+        self.sampling_handler = sampling_handler
+        self.elicitation_handler = elicitation_handler
+        self.max_sampling_calls = max_sampling_calls
+        self.sampling_calls = 0
+
+    def handle(self, method, params=None):
+        params = params or {}
+        if method == "roots/list":
+            return {"roots": list(self.roots)}
+        if method == "sampling/createMessage":
+            if self.sampling_handler is None:
+                raise RuntimeError("sampling is not enabled")
+            if self.max_sampling_calls is not None and self.sampling_calls >= self.max_sampling_calls:
+                raise RuntimeError("sampling spend limit reached")
+            self.sampling_calls += 1
+            return self.sampling_handler(params)
+        if method == "elicitation/create":
+            if self.elicitation_handler is None:
+                return {"action": "decline"}
+            return self.elicitation_handler(params)
+        if method == "ping":
+            return {}
+        raise RuntimeError("method not found: " + str(method))
+
+
+def should_recycle_server(started_at, calls, config=None, now=None):
+    cfg = config or {}
+    if cfg.get("max_calls") and calls >= cfg["max_calls"]:
+        return True
+    lifetime = cfg.get("max_lifetime_seconds")
+    return bool(lifetime and started_at and (now or _time4.time()) - started_at >= lifetime)
+
+
+MCP_PRESETS = {
+    "filesystem": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-filesystem", "${HOME}"]},
+    "memory": {"command": "npx", "args": ["-y", "@modelcontextprotocol/server-memory"]},
+    "fetch": {"command": "uvx", "args": ["mcp-server-fetch"]},
+    "git": {"command": "uvx", "args": ["mcp-server-git"]},
+}
+
+
+def preset_server_config(name, env=None):
+    if name not in MCP_PRESETS:
+        raise KeyError("unknown MCP preset: " + str(name) + " (have: " + ", ".join(sorted(MCP_PRESETS)) + ")")
+    return normalize_server_config(dict(MCP_PRESETS[name]), env=env)
