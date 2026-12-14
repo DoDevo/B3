@@ -332,7 +332,7 @@ def match_allowlist(command: str, patterns: Iterable[str]) -> Optional[str]:
         return None
     normalized = normalize_command(command)
     for pattern in patterns:
-        if fnmatch.fnmatchcase(normalized, normalize_command(pattern)):
+        if not any(op in normalized for op in ("&&", "||", ";", "|", "`", "$(")) and (fnmatch.fnmatchcase(normalized, normalize_command(pattern)) or normalized == normalize_command(pattern).removesuffix(" *")):  # Hermes approval allowlist glob for B3 (MIT; see NOTICE.md)
             return pattern
     return None
 
