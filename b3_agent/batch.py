@@ -255,3 +255,17 @@ def run_batch_concurrent(items, responder, out_path, checkpoint_path=None,
             summary["checkpoint"] = str(ckpt.path)
             summary["output"] = str(out)
             return summary
+
+
+# --- Lane 7 parity: batch dry-run / progress (original B3 code) ---
+def batch_progress(total, done, failed=0):
+    total = max(0, int(total or 0))
+    done = max(0, min(int(done or 0), total)) if total else 0
+    return {"total": total, "done": done, "failed": int(failed or 0), "remaining": total - done, "percent": round(100.0 * done / total, 1) if total else 100.0}
+
+def dry_run_batch(items, limit=None):
+    rows = list(items or [])
+    if limit:
+        rows = rows[:max(0, int(limit))]
+    ids = [str(item.get("id")) if isinstance(item, dict) else str(getattr(item, "id", i)) for i, item in enumerate(rows)]
+    return {"dry_run": True, "count": len(rows), "ids": ids, "progress": batch_progress(len(rows), 0)}
