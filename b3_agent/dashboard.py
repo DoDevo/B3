@@ -742,3 +742,62 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# --- Hermes-parity dashboard sections (original B3 code): Cron, Logs,
+# Config (masked), Gateway. Read-only like the rest of this dashboard;
+# Hermes' editable config/chat are adapted to read-only for safety.
+EXTRA_SECTIONS = ('cron', 'logs', 'config', 'gateway')
+for _name in EXTRA_SECTIONS:
+    PAGE_ROUTES['/' + _name] = _name
+    API_ROUTES['/api/' + _name] = _name
+def _dash_home():
+    return Path(os.environ.get('B3_HOME') or Path.home() / '.b3')
+def _read_json_file(path, default):
+    try:
+        return json.loads(Path(path).read_text(encoding='utf-8'))
+    except Exception:
+        return default
+def load_cron():
+    data = _read_json_file(_dash_home() / 'schedules.json', {})
+    jobs = data.get('jobs') if isinstance(data, dict) else data
+    return {'jobs': jobs or []}
+def load_logs(limit=200):
+    lines = []
+    for path in sorted(_dash_home().glob('*.log'))[-5:]:
+        try:
+            tail = path.read_text(encoding='utf-8', errors='replace').splitlines()[-limit:]
+        except OSError:
+            continue
+        lines.extend('%s: %s' % (path.name, ln) for ln in tail)
+    return {'lines': [redact_text(ln) for ln in lines[-limit:]]}
+def load_config_masked():
+    keys = sorted(k for k in os.environ if k.startswith(('B3_', 'TELEGRAM_'))
+                  or k.endswith(('_API_KEY', '_TOKEN')))
+    return {'env': {k: ('set' if os.environ.get(k) else 'empty') for k in keys},
+            'note': 'values are never shown; edit via CLI/env'}
+def load_gateway():
+    pairing = _read_json_file(_dash_home() / 'gateway_pairing.json', {})
+    home = _read_json_file(_dash_home() / 'gateway_home.json', {})
+    try:
+        from .gateway import PLATFORMS
+    except Exception:
+        PLATFORMS = {}
+    return {'platforms': PLATFORMS, 'home': home,
+            'pairing_pending': len(pairing.get('pending') or {}),
+            'pairing_approved': len(pairing.get('approved') or [])}
+_EXTRA_LOADERS = {'cron': load_cron, 'logs': load_logs,
+                  'config': load_config_masked, 'gateway': load_gateway}
+_orig_collect_section = collect_section
+def collect_section(name, *args, **kwargs):
+    if name in _EXTRA_LOADERS:
+        return _EXTRA_LOADERS[name]()
+    return _orig_collect_section(name, *args, **kwargs)
+_orig_render_section_body = render_section_body
+def render_section_body(name, data, *args, **kwargs):
+    if name in _EXTRA_LOADERS:
+        pretty = html.escape(json.dumps(data, indent=2, default=str))
+        return '<h2>%s</h2><pre>%s</pre>' % (html.escape(name.title()), pretty)
+    return _orig_render_section_body(name, data, *args, **kwargs)
+__all__ = list(globals().get('__all__', [])) + ['EXTRA_SECTIONS',
+    'load_config_masked', 'load_cron', 'load_gateway', 'load_logs']
