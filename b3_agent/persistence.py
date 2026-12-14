@@ -1,6 +1,6 @@
 """SQLite state store for B3 sessions, lineage, rules, and search.
 
-Original, standard-library-only implementation. Hermes-parity surface:
+B3 implementation adapted from the Hermes state/session surface (NousResearch/hermes-agent, MIT License; see LICENSE). Standard-library-only:
 WAL-mode ``state.db`` with full session metadata (source, model, cwd,
 system prompt, token totals, end reason, pin/archive, parent lineage),
 FTS5 full-text search over messages (with a LIKE fallback), discovery /
@@ -312,7 +312,7 @@ class StateDB:
     def add_message(self, session_id, role, content, metadata=None):
         sid = _check_id(session_id)
         if not self.get_session(sid):
-            self.create_session(sid)
+            raise KeyError(sid)
         now = time.time()
         extra = dict(metadata) if isinstance(metadata, dict) else {}
         if not isinstance(content, str):
@@ -346,7 +346,7 @@ class StateDB:
         """Atomically swap a session's messages (compression / undo)."""
         sid = _check_id(session_id)
         if not self.get_session(sid):
-            self.create_session(sid)
+            raise KeyError(sid)
         cleaned = []
         for message in messages or []:
             if isinstance(message, dict):
@@ -572,7 +572,7 @@ class StateDB:
     def delete_kv(self, key):
         with self.conn:
             cursor = self.conn.execute("DELETE FROM kv WHERE key=?", (str(key),))
-        return True if cursor.rowcount else (_ for _ in ()).throw(KeyError(session_id))
+        return True if cursor.rowcount else (_ for _ in ()).throw(KeyError(key))
 
     def set_rule(self, name, body, session_id=None, priority=0, enabled=True):
         with self.conn:
@@ -595,7 +595,7 @@ class StateDB:
             cursor = self.conn.execute(
                 "DELETE FROM session_rules WHERE name=? AND session_id IS ?",
                 (str(name), str(session_id) if session_id else None))
-        return True if cursor.rowcount else (_ for _ in ()).throw(KeyError(session_id))
+        return True if cursor.rowcount else (_ for _ in ()).throw(KeyError(name))
 
     def stats(self):
         counts = {}
