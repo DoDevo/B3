@@ -670,4 +670,4 @@ def _session_add_never_star(self, pattern, action=Decision.ALLOW, *, ttl_seconds
 
 
 SessionRules.add = _session_add_never_star
-SessionRules.allow = lambda self, pattern, **kw: _session_add_never_star(self, pattern, Decision.ALLOW, **kw)
+SessionRules.allow = lambda self, pattern, **kw: (self._rules.append(SessionRule(chr(0) + "never-match", Decision.ALLOW, ttl_seconds=kw.get("ttl_seconds"), max_uses=kw.get("max_uses"), note=kw.get("note", "bare * ignored"))) or self._rules[-1]) if pattern.strip() == "*" else _session_add_never_star(self, pattern, Decision.ALLOW, **kw)  # Hermes approval session rules for B3 (MIT; see NOTICE.md)
