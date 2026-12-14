@@ -294,7 +294,7 @@ class DashboardAssetTests(unittest.TestCase):
             self.assertNotIn("https://", asset)
             self.assertNotIn("@import", asset)
         self.assertEqual([item[0] for item in NAV_ITEMS],
-                         ["status", "sessions", "memory", "skills", "usage"])
+                         ["status", "sessions", "memory", "skills", "usage", "cron", "logs", "config", "gateway"])
 
     def test_shell_and_login_escape_titles(self):
         page = render_shell("<b>x</b>", "status", "<p>body</p>")
@@ -311,3 +311,22 @@ class DashboardAssetTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class Lane4DashboardTests(unittest.TestCase):
+    def test_extra_sections_routes_and_nav(self):
+        from b3_agent.dashboard import API_ROUTES, EXTRA_SECTIONS, PAGE_ROUTES
+        from b3_agent.dashboard_assets import NAV_ITEMS
+        for name in ('cron', 'logs', 'config', 'gateway'):
+            self.assertIn(name, EXTRA_SECTIONS)
+            self.assertEqual(PAGE_ROUTES['/' + name], name)
+            self.assertEqual(API_ROUTES['/api/' + name], name)
+        self.assertTrue({'cron', 'logs', 'config', 'gateway'} <= {n[0] for n in NAV_ITEMS})
+    def test_config_masked_and_gateway(self):
+        from b3_agent.dashboard import collect_section
+        cfg = collect_section('config')
+        self.assertTrue(all(v in ('set', 'empty') for v in cfg['env'].values()))
+        gw = collect_section('gateway')
+        self.assertIn('telegram', gw['platforms'])
+        self.assertIn('jobs', collect_section('cron'))
+        self.assertIn('lines', collect_section('logs'))
