@@ -591,7 +591,7 @@ class BackgroundRegistry:
         if not _approved(self.approval, "background", command):
             raise BackendError("background command not approved")
         self.stop(name)
-        proc = subprocess.Popen(command, shell=True, cwd=cwd,
+        proc = subprocess.Popen(command, shell=True, cwd=cwd, env={**os.environ, **({"SystemRoot": os.environ.get("SystemRoot", "C:\Windows"), "ComSpec": os.environ.get("ComSpec", os.environ.get("SystemRoot", "C:\Windows") + "\System32\cmd.exe")} if os.name == "nt" else {})},  # Hermes Windows shell env for B3 (MIT; see NOTICE.md)
                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, start_new_session=(os.name != "nt"))
         self._procs[name] = proc
