@@ -8,14 +8,6 @@ on:
 permissions:
   contents: read
 
-# Lane 9/10: never cancel a main run. The macOS job can queue for
-# 15-39 min waiting for a runner, so cancel-in-progress on every push
-# (runs #510-#517) meant Test B3 almost never produced a result and
-# hid real failures. Pull-request runs still cancel superseded work.
-concurrency:
-  group: test-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
-
 jobs:
   test:
     name: ${{ matrix.os }} / Python ${{ matrix.python-version }}
@@ -23,6 +15,15 @@ jobs:
     # Fail a hung job in 10 min instead of the 6 h default; queue time
     # waiting for a runner does not count against this limit.
     timeout-minutes: 10
+    # Lane 9/10: concurrency is per matrix job, not per workflow run.
+    # The macOS job can queue 15-39 min for a runner; with one
+    # workflow-wide group it blocked/cancelled every newer run
+    # (#510-#531) so Test B3 almost never produced a result. Now a
+    # stuck macOS job cannot starve ubuntu/windows, main jobs are
+    # never cancelled, and PR jobs still cancel superseded work.
+    concurrency:
+      group: test-${{ github.ref }}-${{ matrix.os }}-${{ matrix.python-version }}
+      cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
     strategy:
       fail-fast: false
       matrix:
