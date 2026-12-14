@@ -585,14 +585,14 @@ __all__ = [
 # Hermes hermes_cli/auth_device_flow.py parity (renamed for B3; see
 # NOTICE.md): shared device-code polling with pending/slow_down/expired
 # handling. No Hermes client id or secret is used; callers pass their own.
-def device_code_flow(device_url, token_url, client_id, *, scope="", opener=None, print_fn=print, sleep=time.sleep, timeout=None):
+def device_code_flow(device_url, token_url, client_id, *, scope="", opener=None, print_fn=print, show=None, sleep=time.sleep, timeout=None):
     post = opener or (lambda url, data: _post_form(url, data))
     payload = post(device_url, {"client_id": client_id, **({"scope": scope} if scope else {})})
     if not isinstance(payload, dict) or not payload.get("device_code"):
         raise AuthError("Device authorization failed: " + str((payload or {}).get("error") or payload))
     verify = payload.get("verification_uri_complete") or payload.get("verification_uri") or payload.get("verification_url") or ""
     user_code = str(payload.get("user_code") or "")
-    print_fn("Open " + str(verify) + (" and enter code " + user_code if user_code else "") + " to approve sign-in.")
+    (show or print_fn)("Open " + str(verify) + (" and enter code " + user_code if user_code else "") + " to approve sign-in.")
     interval = max(0.0, float(payload.get("interval") or 5))
     deadline = time.time() + float(timeout or payload.get("expires_in") or 900)
     while True:
@@ -626,3 +626,16 @@ def refresh_token(store, provider="", token_url="", client_id="", client_secret=
         payload.setdefault("refresh_token", token_url)
         return payload
     return _refresh_token_store(store, provider, token_url, client_id, client_secret, opener)
+
+
+
+# MIT notice: auth/device-flow concepts adapted for B3 (renamed) from
+# Hermes Agent (NousResearch/hermes-agent, hermes_cli/auth*). MIT License
+# -- Copyright (c) 2025 Nous Research. Permission is hereby granted, free
+# of charge, to any person obtaining a copy of this software and associated
+# documentation files, to deal in the Software without restriction, subject
+# to including the above copyright notice and this permission notice in all
+# copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED
+# "AS IS", WITHOUT WARRANTY OF ANY KIND. No Hermes/Nous OAuth client id or
+# secret is reused; Nous Portal for B3 is a static API key from
+# https://portal.nousresearch.com (third-party flow, not Portal OAuth).
