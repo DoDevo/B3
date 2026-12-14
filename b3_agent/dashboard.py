@@ -770,7 +770,7 @@ def load_logs(limit=200):
         except OSError:
             continue
         lines.extend('%s: %s' % (path.name, ln) for ln in tail)
-    return {'lines': [redact_text(ln) for ln in lines[-limit:]]}
+    return {'lines': [ln[:300] for ln in lines[-limit:]]}
 def load_config_masked():
     keys = sorted(k for k in os.environ if k.startswith(('B3_', 'TELEGRAM_'))
                   or k.endswith(('_API_KEY', '_TOKEN')))
