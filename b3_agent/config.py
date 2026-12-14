@@ -2,7 +2,9 @@
 
 Settings come from environment variables or a local .env file. Any
 OpenAI-compatible API can be used: set B3_BASE_URL, B3_API_KEY and
-B3_MODEL. The default is OpenRouter with its free model router.
+B3_MODEL. The default is a specific free OpenRouter model that
+supports tools (see DEFAULT_MODEL); the openrouter/free router can
+route to models without tool support, so B3 does not default to it.
 """
 
 from __future__ import annotations
@@ -12,7 +14,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 DEFAULT_BASE_URL = "https://openrouter.ai/api/v1"
-DEFAULT_MODEL = "openrouter/free"
+# Meta: Muse Ember 1.1 (free) on OpenRouter: supported_parameters
+# includes tools/tool_choice (verified via /api/v1/models). Prefer a
+# specific tool-capable free model over openrouter/free routing.
+DEFAULT_MODEL = "meta/muse-ember-1.1:free"
 DEFAULT_SYSTEM_PROMPT = (
     "You are B3, a helpful AI agent running in a terminal. "
     "Keep answers clear, practical, and concise. "
@@ -27,7 +32,7 @@ Run b3 and B3 will guide you through setup inside the terminal,
 or copy .env.example to .env and edit it:
      B3_API_KEY=your-api-key-here
      B3_BASE_URL=https://openrouter.ai/api/v1
-     B3_MODEL=openrouter/free"""
+     B3_MODEL=meta/muse-ember-1.1:free"""
 
 
 def load_dotenv(path=".env"):
