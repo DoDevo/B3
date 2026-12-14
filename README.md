@@ -45,7 +45,18 @@ Windows (PowerShell):
 git clone https://github.com/DoDevo/B3.git; cd B3; powershell -ExecutionPolicy Bypass -File .\install.ps1; B3
 ```
 
-Docs: [Documentation](docs/ARCHITECTURE.md) · [Commands](docs/FAQ.md) · [Configuration](docs/INSTALL.md) · [Security](docs/SECURITY-GUIDE.md) · [Providers](docs/MIGRATION.md) · [Skills](docs/SKILLS.md) · [MCP](docs/MCP-PLUGINS.md) · [Plugins](docs/CATALOG.md)
+Docs: [⚡ Quickstart](docs/QUICKSTART.md) · [Documentation](docs/ARCHITECTURE.md) · [Commands](docs/FAQ.md) · [Configuration](docs/INSTALL.md) · [Security](docs/SECURITY-GUIDE.md) · [Providers](docs/MIGRATION.md) · [Skills](docs/SKILLS.md) · [MCP](docs/MCP-PLUGINS.md) · [Plugins](docs/CATALOG.md)
+
+## ⚡ 1-minute quickstart / ১ মিনিটে শুরু
+
+> **New here? Start with [docs/QUICKSTART.md](docs/QUICKSTART.md)** — install, first prompt, and fixes in English + বাংলা.
+>
+> 1. Run the one-line install above, open a **new terminal**, type `B3`.
+> 2. In setup, pick a **tool-capable model** (provider labels it tool/function calling). A chat-only model can answer but cannot reliably read files or run commands; B3 may fall back to **plain chat** — text only, no actions.
+> 3. Verify: `B3 --check`, then ask in Bangla or English: `এই ফোল্ডারে কী আছে বুঝিয়ে বলো / Explain what's in this folder.`
+> 4. **Answer not coming?** Try `B3 --ask "say hi"`, then `B3 doctor`; check key/quota/network and switch model with `/model`. Step-by-step: [Quickstart troubleshooting](docs/QUICKSTART.md#-troubleshooting--সমস্যা-হলে).
+>
+> **Hermes parity, honestly:** parity is a goal, not a blanket claim — some areas are adapted, some partial or skipped (see the audit below and [docs/MIGRATION.md](docs/MIGRATION.md)). Test any exact Hermes workflow you depend on before switching.
 
 ## Hermes parity audit
 
