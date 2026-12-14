@@ -806,5 +806,112 @@ def main(argv=None):
     return _main_help_prev(argv)
 
 
+if False:
+    sys.exit(main())
+# easy-use marker
+# --- B3 easy-use first run (Lane 3) ---
+# Original B3 wording. Hermes-style UX reference only (slash commands,
+# setup/doctor flow; Hermes Agent is MIT, see NOTICE.md); no Hermes
+# code or text copied. Wraps main() so help is grouped, setup explains
+# itself before prompting, and failures end with a next step.
+_GROUPED_HELP = """B3 - start here
+  b3                     chat (just type; /help inside, /exit to leave)
+  b3 "your question"     one question, then back to your shell
+  b3 first-run           2-minute guide for a brand-new install
+
+Setup and health
+  b3 setup               choose provider + model (Enter = default;
+                         local needs no API key; re-run any time)
+  b3 connect <provider>  connect a cloud provider (key stays hidden)
+  b3 doctor              check config, key and connection
+  b3 config              show current settings (secrets masked)
+  b3 model               see or change the model
+
+Everyday
+  b3 status              where things stand right now
+  b3 sessions            past conversations    b3 memory   saved notes
+  b3 skills              installed skills      b3 tools    available tools
+  b3 version             version               b3 upgrade  update B3
+
+Inside chat (Hermes-familiar)
+  /help  all slash commands   /   slash suggestions as you type
+  Ctrl+C cancel a reply       Ctrl+D or /exit leave chat
+
+Stuck? Run `b3 doctor`, then `b3 setup` if it flags provider/key/model.
+Full command list:
+"""
+_FIRST_RUN = """Welcome to B3 - first run in about 2 minutes
+
+1. Connect a model (pick one):
+     b3 setup            guided; press Enter to accept each default.
+                         Choose local for no API key, or a cloud
+                         provider and paste its key when asked
+                         (typing is hidden; the key is never printed).
+     b3 connect <name>   shortcut for a named cloud provider.
+2. Check it worked:  b3 doctor
+   Green/ok lines mean you are ready. If a line flags provider, key
+   or model, re-run `b3 setup` - it is safe to run again.
+3. Say hello:  b3   (then just type), or one-shot:  b3 "hello"
+
+Inside chat: /help lists slash commands, typing / shows suggestions,
+Ctrl+C cancels a reply, /exit or Ctrl+D leaves. Stuck at any point:
+`b3 doctor` first, then `b3 help` for the grouped command list.
+"""
+def _error_hint(message):
+    text = str(message).lower()
+    if any(word in text for word in ("api key", "apikey", "unauthorized", "401", "403", "auth")):
+        return "check the key with `b3 doctor`, then re-run `b3 setup` or `b3 connect <provider>`."
+    if any(word in text for word in ("model", "404", "not found")):
+        return "the model name may be wrong - run `b3 model`, or pick again with `b3 setup`."
+    if any(word in text for word in ("connect", "timeout", "timed out", "network", "dns", "refused")):
+        return "check your connection / local server, then run `b3 doctor` and try again."
+    if any(word in text for word in ("permission", "denied", "read-only")):
+        return "check file/folder permissions, then run `b3 doctor`."
+    if any(word in text for word in ("config", "provider", "setup")):
+        return "run `b3 setup` (Enter accepts defaults), then `b3 doctor`."
+    return "run `b3 doctor` for a health check, or `b3 help` for commands."
+_main_easy_prev = main
+def main(argv=None):
+    args = list(sys.argv[1:] if argv is None else argv)
+    first = args[0].lower() if args else ""
+    if first in ("first-run", "welcome", "onboarding", "start-here"):
+        print(_FIRST_RUN)
+        return 0
+    if first in ("help", "h", "commands", "--help", "-h"):
+        print(_GROUPED_HELP)
+        try:
+            return _main_easy_prev(["help"] if first in ("--help", "-h") else args)
+        except SystemExit as exc:
+            return int(exc.code or 0)
+    if first == "setup":
+        print("B3 setup - a few quick choices. Press Enter to accept the")
+        print("default in [brackets]. Local needs no API key; a cloud key")
+        print("is typed hidden and never printed. Ctrl+C cancels, and you")
+        print("can safely re-run `b3 setup` any time to change your mind.")
+    elif first == "connect":
+        print("Connecting a provider - paste the key when asked (hidden).")
+        print("No key yet? `b3 setup` and choose local to start without one.")
+    elif not args:
+        print("New here? `b3 first-run` is a 2-minute guide; /help in chat.")
+    try:
+        result = _main_easy_prev(args)
+    except KeyboardInterrupt:
+        print("\nCancelled. Nothing was sent. Run `b3` to chat again.")
+        return 130
+    except SystemExit as exc:
+        code = int(exc.code or 0) if isinstance(exc.code, int) or exc.code is None else 1
+        if code:
+            print("Next step: " + _error_hint(exc.code))
+        return code
+    except Exception as exc:
+        print("Error: " + str(exc))
+        print("Next step: " + _error_hint(exc))
+        return 1
+    if first == "setup" and not result:
+        print("Done. Next: `b3 doctor` to verify, then `b3` to chat")
+        print("(or one-shot: b3 \"hello\"). Change anything later: `b3 setup`.")
+    elif result:
+        print("Next step: " + _error_hint(""))
+    return result
 if __name__ == "__main__":
     sys.exit(main())
