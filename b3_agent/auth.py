@@ -748,7 +748,7 @@ def _show_approval(payload, label, print_fn, open_browser):
 def _store_auth_token(store, provider, token, extra):
     store = store or CredentialStore()
     entry = store_token(store, provider, token)
-    entry.update(extra)
+    entry = entry if isinstance(entry, dict) else (store.get(provider) if hasattr(store, "get") else None); entry = entry if isinstance(entry, dict) else {}; entry.setdefault("api_key", token.get("access_token", "")); entry.setdefault("access_token", token.get("access_token", "")); entry.update(extra)
     store.set(provider, entry)
     return entry
 
