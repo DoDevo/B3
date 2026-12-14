@@ -36,7 +36,7 @@ ADVANCED_COMMANDS: Dict[str, str] = {
     "/proposals": "learning proposals", "/voice": "voice status",
     "/speak": "speak text", "/transcribe": "transcribe audio",
     "/browser": "browser tool", "/screenshot": "screenshot tool", "/toolsets": "enable or disable toolsets",
-    "/approval": "approval policy (ask/ask-write-run/trusted)", "/audit": "approval audit log", "/disconnect": "disconnect a provider (/disconnect [provider])", "/mcp": "MCP servers (list/add/remove/tools)", "/sessions": "list or resume sessions", "/model": "show or switch model (/model [name])", "/exit": "exit B3", "/backup"": "create a private backup",
+    "/approval": "approval policy (ask/ask-write-run/trusted)", "/audit": "approval audit log", "/disconnect": "disconnect a provider (/disconnect [provider])", "/mcp": "MCP servers (list/add/remove/tools)", "/sessions": "list or resume sessions", "/model": "show or switch model (/model [name])", "/exit": "exit B3", "/backup": "create a private backup",
 }
 
 def _save_config(agent: Any) -> None:
