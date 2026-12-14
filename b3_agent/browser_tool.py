@@ -371,3 +371,61 @@ TOOL_SPECS = [
          "selector": {"type": "string"}, "text": {"type": "string"}},
          "required": ["action", "url"]}},
 ]
+
+
+# --- Lane 7 parity: Hermes browser_* action surface (original B3 code) ---
+HERMES_BROWSER_ACTIONS = ("browser_navigate", "browser_snapshot", "browser_click", "browser_type", "browser_press", "browser_scroll", "browser_back", "browser_get_images", "browser_console", "browser_vision", "browser_dialog", "browser_exec", "browser_cdp")
+
+def browser_get_images(html="", url=""):
+    """List image URLs from HTML (Hermes browser_get_images equivalent)."""
+    import re as _re
+    from urllib.parse import urljoin as _urljoin
+    found = _re.findall(r"<img[^>]+src=[\"']([^\"']+)[\"']", html or "", flags=_re.I)
+    images = [_urljoin(url, src) if url else src for src in found]
+    return {"ok": True, "images": images, "count": len(images)}
+
+def browser_snapshot(url=None, html=None, config=None):
+    """Text snapshot of a page (Hermes browser_snapshot equivalent)."""
+    if html is not None:
+        return {"ok": True, "url": url or "", "text": render_page_text(html), "links": extract_links(html, base=url or ""), "images": browser_get_images(html, url or "")["images"]}
+    if not url:
+        return {"ok": False, "error": "url or html required"}
+    page = fetch_page(url, config=config)
+    if isinstance(page, dict) and page.get("ok") is False:
+        return page
+    body = page.get("html") or page.get("text") or "" if isinstance(page, dict) else str(page)
+    return {"ok": True, "url": url, "text": render_page_text(body), "links": extract_links(body, base=url), "images": browser_get_images(body, url)["images"]}
+
+def browser_dispatch(action, url=None, selector=None, text=None, key=None, config=None, approve=None, **kwargs):
+    """Dispatch a Hermes browser_* name; CDP-only actions report unavailable here."""
+    name = str(action or "").strip()
+    if name in ("browser_navigate", "browser_snapshot"):
+        return browser_snapshot(url=url, config=config)
+    if name == "browser_get_images":
+        snap = browser_snapshot(url=url, config=config)
+        return {"ok": snap.get("ok", False), "images": snap.get("images", []), "count": len(snap.get("images", []))} if snap.get("ok") else snap
+    if name in ("browser_click", "browser_type", "browser_press", "browser_scroll", "browser_back", "browser_vision"):
+        return browser_action(name.replace("browser_", ""), url=url, selector=selector, text=text or key, config=config, approve=approve)
+    if name in ("browser_console", "browser_dialog", "browser_exec", "browser_cdp"):
+        return {"ok": False, "unavailable": True, "error": name + " needs the CDP browser (see browser_cdp)"}
+    return {"ok": False, "error": "unknown browser action: " + name}
+
+# Snapshot built on this module's html_to_text/render_text helpers.
+def browser_snapshot(url=None, html=None, config=None):
+    if html is not None:
+        parsed = html_to_text(html, url or "")
+        text = parsed.get("text", "") if isinstance(parsed, dict) else str(parsed)
+        links = parsed.get("links", []) if isinstance(parsed, dict) else []
+        return {"ok": True, "url": url or "", "text": text, "links": links, "images": browser_get_images(html, url or "")["images"]}
+    if not url:
+        return {"ok": False, "error": "url or html required"}
+    page = render_text(url, config=config)
+    if isinstance(page, dict) and page.get("ok") is False:
+        return page
+    result = dict(page) if isinstance(page, dict) else {"ok": True, "text": str(page)}
+    result.setdefault("url", url)
+    result.setdefault("images", [])
+    return result
+
+# Hermes press/scroll/back/vision route through the same external action tool.
+MUTATING_ACTIONS = tuple(dict.fromkeys(MUTATING_ACTIONS + ("press", "scroll", "back", "vision")))
