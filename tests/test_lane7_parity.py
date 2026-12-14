@@ -70,3 +70,42 @@ def test_evals_batch_monitoring():
     assert batch.dry_run_batch([{"id": "x"}])["count"] == 1
     assert monitoring.budget_status({"cost_usd": 3.0}, 2.0)["over_budget"] is True
     assert "budget" in monitoring.usage_export({"cost_usd": 1.0}, 2.0)
+
+
+import tempfile
+import unittest
+from pathlib import Path as _Path
+
+class _MonkeyPatch:
+    def __init__(self):
+        self._undo = []
+    def delenv(self, name, raising=True):
+        self._undo.append(("env", name, os.environ.get(name)))
+        os.environ.pop(name, None)
+    def setattr(self, obj, name, value):
+        self._undo.append(("attr", obj, name, getattr(obj, name)))
+        setattr(obj, name, value)
+    def undo(self):
+        for item in reversed(self._undo):
+            if item[0] == "env" and item[2] is None:
+                os.environ.pop(item[1], None)
+            elif item[0] == "env":
+                os.environ[item[1]] = item[2]
+            else:
+                setattr(item[1], item[2], item[3])
+
+class Lane7ParityTests(unittest.TestCase):
+    def test_all(self):
+                mp = _MonkeyPatch()
+                try:
+                    with tempfile.TemporaryDirectory() as tmp:
+                        test_file_tools_roundtrip(_Path(tmp))
+                    test_web_aliases_and_x_search_unavailable(mp)
+                    test_voice_loop_injected()
+                    test_speech_local_aliases()
+                    test_browser_snapshot_and_dispatch()
+                    test_cdp_methods_exist()
+                    test_delegate_task_parallel(mp)
+                    test_evals_batch_monitoring()
+                finally:
+                    mp.undo()
