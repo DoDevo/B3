@@ -124,10 +124,10 @@ if __name__ == "__main__":
 
 # ---------------------------------------------------------------- catalogue
 def test_catalogue_covers_every_provider_exactly_once():
-    assert HERMES_IDS <= set(PROFILES)
-    assert {"openai", "google-gemini", "ollama", "local"} <= set(PROFILES)
+    assert HERMES_IDS <= set(PROFILES.keys())
+    assert {"openai", "google-gemini", "ollama", "local"} <= set(PROFILES.keys())
     assert len(PROFILES) == 41
-    assert [p.name for p in setup_profiles()] == list(PROFILES)
+    assert [p.name for p in setup_profiles()] == list(PROFILES.keys())
     assert setup_profiles()[0].name == "nous"  # wizard lists Nous first
 
 
