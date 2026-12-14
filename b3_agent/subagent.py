@@ -375,7 +375,7 @@ def delegate_task(parent, goal=None, tasks=None, context=None, toolsets=None, ro
     jobs = [job for job in jobs if job[1].strip()]
     if not jobs:
         return {"ok": False, "error": "goal or tasks required", "results": []}
-        from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import ThreadPoolExecutor
     if background:
         pool = ThreadPoolExecutor(max_workers=len(jobs))
         futures = [pool.submit(_run_delegate_job, job) for job in jobs]
