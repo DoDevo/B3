@@ -341,7 +341,7 @@ def _delegate_result_dict(result, goal):
     else:
         data = {"result": str(result)}
     data.setdefault("goal", goal)
-    data.setdefault("summary", data.get("result") or data.get("summary") or "")
+    data["summary"] = data.get("summary") or data.get("result") or ""
     return data
 
 def _run_delegate_job(job):
