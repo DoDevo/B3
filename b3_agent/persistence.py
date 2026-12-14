@@ -613,3 +613,10 @@ class StateDB:
     def vacuum(self):
         self.conn.commit()
         self.conn.execute("VACUUM")
+
+
+def validate_session_id(session_id):
+    value = str(session_id or "").strip()
+    if not value or len(value) > 128 or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.:-]*", value):
+        raise ValueError("invalid session id")
+    return value
