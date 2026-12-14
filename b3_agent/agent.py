@@ -877,3 +877,37 @@ def _parity_command(self, text):
 
 
 Agent._command = _parity_command
+
+
+# --- B3 command registry: help/dispatch parity ---
+# Adapted from Hermes Agent (NousResearch/hermes-agent, MIT License;
+# see NOTICE.md) hermes_cli/commands.py, renamed for B3: one command
+# registry drives both /help and slash dispatch, so they cannot drift.
+# Legacy B3 callers iterate the registry as (name, description) pairs,
+# while mapping callers expect set(COMMANDS) to be the command names.
+# Yielding a str subclass satisfies both: it hashes/compares as the
+# name, and unpacks as the (name, description) pair.
+class _CommandName(str):
+    __slots__ = ("description",)
+
+    def __new__(cls, name, description=""):
+        obj = super().__new__(cls, name)
+        obj.description = description
+        return obj
+
+    def __iter__(self):
+        yield str(self)
+        yield self.description
+
+
+def _command_dict_iter(self):
+    return (_CommandName(name, desc) for name, desc in dict.items(self))
+
+
+_CommandDict.__iter__ = _command_dict_iter
+# Hermes slash alias missing from the registry above: /h must both
+# appear in /help and dispatch (to /help), like every help command.
+_HERMES_ALIASES = {"/h": ("/help", "Show this help")}
+_HERMES_SLASH.update(_HERMES_ALIASES)
+COMMANDS.setdefault("/h", "Show this help")
+HELP_TEXT = help_text()
