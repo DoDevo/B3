@@ -625,7 +625,7 @@ def _acp_session_load(self, params):
         self.session_update(session_id, {
             'sessionUpdate': kind, 'content': {'type': 'text', 'text': text}})
     return result
-_orig_acp_handle = AcpServer.handle_request
+_orig_acp_handle = lambda self, method, params=None: self._dispatch(method, params or {})
 def _acp_handle_request(self, method, params):
     if method == 'session/load':
         return _acp_session_load(self, params or {})
