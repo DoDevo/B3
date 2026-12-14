@@ -656,3 +656,165 @@ def prune_orphan_containers(approval=None, keep=()) -> List[str]:
         if result.exit_code == 0:
             removed.append(name)
     return removed
+
+
+# --- Lane 8 parity hardening (original code) ---
+def _scrubbed_environ():
+    try:
+        from .backends import scrub_env
+        return scrub_env(dict(os.environ))
+    except Exception:
+        return dict(os.environ)
+
+
+def _cap_text(text, limit=200_000):
+    text = text or ""
+    try:
+        from .security import redact_secrets
+        text = redact_secrets(text)
+    except Exception:
+        pass
+    if len(text) > limit:
+        return text[:limit] + "\n[output truncated by B3]"
+    return text
+
+
+_orig_run_argv = _run_argv
+
+
+def _run_argv(argv, backend, command, timeout):
+    saved = dict(os.environ)
+    try:
+        os.environ.clear()
+        os.environ.update(_scrubbed_environ())
+        result = _orig_run_argv(argv, backend, command, timeout)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    result.stdout = _cap_text(result.stdout)
+    result.stderr = _cap_text(result.stderr)
+    return result
+
+
+_orig_shell_start = ShellSession.start
+_orig_shell_run = ShellSession.run
+_orig_send_input = ShellSession.send_input
+_orig_read_available = ShellSession.read_available
+
+
+def _shell_start(self):
+    saved = dict(os.environ)
+    try:
+        os.environ.clear()
+        os.environ.update(_scrubbed_environ())
+        return _orig_shell_start(self)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
+def _shell_run(self, command, timeout=60):
+    result = _orig_shell_run(self, command, timeout)
+    result.stdout = _cap_text(result.stdout)
+    result.stderr = _cap_text(result.stderr)
+    # History is shown back to the model/user; keep it bounded and clean.
+    self.history = [_cap_text(item, 2000) for item in self.history[-200:]]
+    return result
+
+
+def _send_input(self, text):
+    # Typing into a live shell can run commands, so it needs the same
+    # approval as run() when an approval hook is configured.
+    if len(str(text)) > 10_000:
+        raise BackendError("input too large for one send_input call")
+    if self.approval is not None and not _approved(self.approval, "local-session", str(text)):
+        raise BackendError("input not approved")
+    return _orig_send_input(self, text)
+
+
+def _read_available(self, wait=0.2):
+    return _cap_text(_orig_read_available(self, max(0.0, min(float(wait), 60.0))))
+
+
+ShellSession.start = _shell_start
+ShellSession.run = _shell_run
+ShellSession.send_input = _send_input
+ShellSession.read_available = _read_available
+
+_orig_container_ensure = ContainerSession.ensure
+_orig_ssh_sync = SSHSession.sync
+
+
+def _container_ensure(self):
+    try:
+        from .backends import guard_mounts, validate_network
+        self.mounts = list(guard_mounts(self.mounts))
+        self.network = validate_network(self.network)
+    except BackendError:
+        raise
+    except Exception:
+        pass
+    return _orig_container_ensure(self)
+
+
+def _ssh_sync(self, local_path, remote_path, delete=False):
+    if str(local_path).startswith("-") or str(remote_path).startswith("-"):
+        raise BackendError("sync paths must not look like options")
+    return _orig_ssh_sync(self, local_path, remote_path, delete)
+
+
+ContainerSession.ensure = _container_ensure
+SSHSession.sync = _ssh_sync
+
+# BackgroundRegistry.output() returned "" unless wait was set, and a full
+# pipe could deadlock a chatty process. Drain each process in a thread.
+_orig_bg_start = BackgroundRegistry.start
+
+
+def _bg_start(self, name, command, cwd=None):
+    if not str(name).strip() or len(str(name)) > 80:
+        raise BackendError("invalid background process name")
+    saved = dict(os.environ)
+    try:
+        os.environ.clear()
+        os.environ.update(_scrubbed_environ())
+        pid = _orig_bg_start(self, name, command, cwd)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    buffers = getattr(self, "_buffers", None)
+    if buffers is None:
+        buffers = self._buffers = {}
+    buffers[name] = []
+    proc = self._procs.get(name)
+    if proc is not None and proc.stdout is not None:
+        def drain():
+            try:
+                for chunk in iter(lambda: proc.stdout.read(4096), ""):
+                    buf = buffers.setdefault(name, [])
+                    buf.append(chunk)
+                    total = sum(len(part) for part in buf)
+                    while total > 200_000 and len(buf) > 1:
+                        total -= len(buf.pop(0))
+            except (OSError, ValueError):
+                pass
+        threading.Thread(target=drain, daemon=True).start()
+    return pid
+
+
+def _bg_output(self, name, wait=0):
+    proc = self._procs.get(name)
+    if proc is None:
+        return ""
+    if wait:
+        try:
+            proc.wait(timeout=max(0.0, min(float(wait), 600.0)))
+        except subprocess.TimeoutExpired:
+            pass
+    return _cap_text("".join(getattr(self, "_buffers", {}).get(name, [])))
+
+
+BackgroundRegistry.start = _bg_start
+BackgroundRegistry.output = _bg_output
+
+__all__ = __all__ + ["BackgroundRegistry", "prune_orphan_containers"]
