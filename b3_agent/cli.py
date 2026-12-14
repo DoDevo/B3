@@ -111,7 +111,8 @@ def self_check():
         ("calculator", calculate("2+3*4") == 14),
         ("help command", "/calc" in empty_agent.handle("/help")),
         ("api key required", "API key" in empty_agent.handle("hello")),
-        ("free default model", DEFAULT_MODEL == "openrouter/free"),
+        ("tool-capable free default model",
+         DEFAULT_MODEL == "meta/muse-ember-1.1:free"),
         ("custom base url", custom.chat_completions_url
          == "https://api.example.com/v1/chat/completions"),
         ("device detected", info.name in
@@ -194,7 +195,7 @@ def banner(config, info=None, session=None, agent=None):
 def setup_wizard(config, input_fn=input, getpass_fn=getpass.getpass):
     print(_paint("B3 setup", "1;36"))
     print("Choose a provider:")
-    print("  1  OpenRouter free (default) - https://openrouter.ai/keys")
+    print("  1  OpenRouter Muse Ember 1.1 free, tool-capable (default) - https://openrouter.ai/keys")
     print("  2  Custom OpenAI-compatible base URL")
     print("  3  Local Ollama (no API key) - http://localhost:11434/v1")
     print("  4  Nous Portal - https://portal.nousresearch.com")
@@ -353,7 +354,10 @@ def chat(config, continue_session=False, no_upgrade=False):
         pass
     print()
     while True:
-        message = prompt.read_line("B3 ❯ ")
+        try:
+            message = prompt.read_line("B3 ❯ ")
+        except (EOFError, KeyboardInterrupt):
+            message = None
         if message is None:
             print("Bye!")
             return 0
