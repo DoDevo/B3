@@ -330,7 +330,7 @@ __all__ = ["BLOCKED_TOOLS", "CancellationToken", "DEFAULT_MAX_STEPS",
            "delegate", "run_subagent", "subagent_factory", "summarise"]
 
 
-# --- Lane 7 parity: Hermes delegate_task (single + parallel tasks, original B3 code) ---
+# --- Lane 7 parity: B3 delegate_task adapted from Hermes Agent delegate_task --- # MIT License -- Copyright (c) 2025 Nous Research (Hermes Agent). Permission is # granted to use, copy, modify, merge, publish, distribute, sublicense and/or # sell copies, provided this copyright and permission notice are included in # all copies or substantial portions. Provided "AS IS", without warranty.
 MAX_PARALLEL_TASKS = 5
 
 def _delegate_result_dict(result, goal):
