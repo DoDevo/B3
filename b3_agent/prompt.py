@@ -13,7 +13,9 @@ prompt, the way familiar agent CLIs behave:
 Editing follows readline habits: Left/Right/Home/End, Ctrl+Left/Right
 or Alt+B/Alt+F by word, Ctrl+A/E, Ctrl+U/K/W, Ctrl+L to clear the
 screen, Up/Down history with the in-progress draft preserved, and
-Ctrl+J / Alt+Enter / Shift+Enter for a multi-line message. Ctrl+C
+Alt+Enter / Shift+Enter for a multi-line message; a bare LF
+(web-terminal Enter, indistinguishable from Ctrl+J) submits like
+Enter. Ctrl+C
 cancels the current line (returns ``""``); Ctrl+D on an empty line is
 EOF, and deletes the character under the cursor otherwise. Bracketed
 paste is honoured on Unix so pasted newlines do not submit early.
@@ -378,8 +380,8 @@ def decode_windows_key(first: str, second: Optional[str] = None) -> str:
                 "\x8d": "ctrl-up", "\x91": "ctrl-down"}.get(second or "", "ignore")
     if first == "\r":
         return "enter"
-    if first == "\n":
-        return "ctrl-j"
+    if first == "\n":  # LF: web-terminal Enter (was Ctrl+J newline)
+        return "enter"
     if first == "\t":
         return "tab"
     if first in ("\x08", "\x7f"):
@@ -440,7 +442,7 @@ class Prompt:
         self.unicode = self.color and supports_unicode(sys.stdout)
 
     # -- public -----------------------------------------------------------
-    def read_line(self, label: str = "❯ ") -> str:
+    def read_line(self, label: str = "❯ ") -> Optional[str]:
         """Return the submitted line; ``""`` on Ctrl+C, EOFError on Ctrl+D."""
         if not self.unicode:
             label = label.replace("❯", ">")
@@ -448,10 +450,16 @@ class Prompt:
             return self._fallback(label)
         if os.name == "nt" and not enable_windows_vt():
             return self._fallback(label)  # legacy console: no redraw codes
-        return self._edit(label)
+        try:
+            return self._edit(label)
+        except EOFError:
+            return None
 
-    def _fallback(self, label: str) -> str:
-        text = input(strip_ansi(label))
+    def _fallback(self, label: str) -> Optional[str]:
+        try:
+            text = input(strip_ansi(label))
+        except EOFError:
+            return None
         if text.strip() and (not self.history or self.history[-1] != text):
             self.history.append(text)
         return text
@@ -517,9 +525,10 @@ class Prompt:
         if char == "":
             return "ctrl-d"
         if char in ("\r", "\n"):
-            # A bare LF is Ctrl+J (newline); CR is Enter. Terminals send
-            # CR for Enter in raw/cbreak mode.
-            return "enter" if char == "\r" else "ctrl-j"
+            # CR and bare LF both submit. Web terminals send LF for Enter
+            # (indistinguishable from Ctrl+J); bracketed paste is handled
+            # separately, so pasted newlines do not submit early.
+            return "enter"
         if char == "\t":
             return "tab"
         if char in ("\x7f", "\x08"):
