@@ -741,7 +741,7 @@ ShellSession.run = _shell_run
 ShellSession.send_input = _send_input
 ShellSession.read_available = _read_available
 
-_orig_container_ensure = ContainerSession.ensure
+_orig_container_ensure = ContainerSession.ensure_container
 _orig_ssh_sync = SSHSession.sync
 
 
@@ -763,7 +763,7 @@ def _ssh_sync(self, local_path, remote_path, delete=False):
     return _orig_ssh_sync(self, local_path, remote_path, delete)
 
 
-ContainerSession.ensure = _container_ensure
+ContainerSession.ensure_container = _container_ensure
 SSHSession.sync = _ssh_sync
 
 # BackgroundRegistry.output() returned "" unless wait was set, and a full
@@ -818,3 +818,48 @@ BackgroundRegistry.start = _bg_start
 BackgroundRegistry.output = _bg_output
 
 __all__ = __all__ + ["BackgroundRegistry", "prune_orphan_containers"]
+
+
+# Signature-correct wrappers (env/wait/direction must pass through).
+def _run_argv(argv, backend, command, timeout, env=None):
+    saved = dict(os.environ)
+    try:
+        scrubbed = _scrubbed_environ()
+        if env:
+            scrubbed.update(env)
+        os.environ.clear()
+        os.environ.update(scrubbed)
+        result = _orig_run_argv(argv, backend, command, timeout, env=env)
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+    result.stdout = _cap_text(result.stdout)
+    result.stderr = _cap_text(result.stderr)
+    return result
+
+
+def _shell_run(self, command, timeout=None):
+    result = _orig_shell_run(self, command, timeout)
+    result.stdout = _cap_text(result.stdout)
+    result.stderr = _cap_text(result.stderr)
+    self.history = [_cap_text(item, 2000) for item in self.history[-200:]]
+    return result
+
+
+def _send_input(self, text, wait=0.0):
+    if len(str(text)) > 10_000:
+        raise BackendError("input too large for one send_input call")
+    if self.approval is not None and not _approved(self.approval, "local-session", str(text)):
+        raise BackendError("input not approved")
+    return _cap_text(_orig_send_input(self, text, wait))
+
+
+def _ssh_sync(self, local_path, remote_path, direction="push", delete=False, timeout=120):
+    if str(local_path).startswith("-") or str(remote_path).startswith("-"):
+        raise BackendError("sync paths must not look like options")
+    return _orig_ssh_sync(self, local_path, remote_path, direction, delete, timeout)
+
+
+ShellSession.run = _shell_run
+ShellSession.send_input = _send_input
+SSHSession.sync = _ssh_sync
