@@ -525,5 +525,22 @@ class TestToolPayloadAndPromptFixes(unittest.TestCase):
             self.assertIsNone(Prompt()._fallback("B3 "))
 
 
+
+
+
+class TestPing(unittest.TestCase):
+    def test_ping_returns_connected_string(self):
+        # Regression: ping() returned a list of model ids, so /ping and
+        # doctor crashed concatenating it to a string (TypeError).
+        payload = {"data": [{"id": "a"}, {"id": "b"}]}
+        with mock.patch(
+            "b3_agent.client.urllib.request.urlopen",
+            return_value=FakeResponse(payload),
+        ):
+            result = APIClient(Config(api_key="test")).ping()
+        self.assertEqual("✓ " + result, "✓ Connected. 2 models available.")
+
+
+
 if __name__ == "__main__":
     unittest.main()
