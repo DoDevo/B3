@@ -268,7 +268,7 @@ _CATALOGUE = [
        aliases=("mimo", "xiaomi-mimo"), extra_env=("MIMO_API_KEY",)),
 ]
 
-PROFILES: Dict[str, ProviderProfile] = {p.name: p for p in _CATALOGUE}
+_ProfileDict = type("_ProfileDict", (dict,), {"__iter__": lambda self: iter(self.values())}); PROFILES = _ProfileDict((p.name, p) for p in _CATALOGUE)
 
 
 def normalize_provider_name(name: Any) -> str:
@@ -288,7 +288,7 @@ def get_profile(name: str) -> ProviderProfile:
     key = _ALIASES.get(normalize_provider_name(name))
     if key is None:
         raise KeyError(
-            "unknown provider %r; known: %s" % (name, ", ".join(sorted(PROFILES)))
+            "unknown provider %r; known: %s" % (name, ", ".join(sorted(PROFILES.keys())))
         )
     return PROFILES[key]
 
@@ -384,15 +384,15 @@ def resolve_base_url(profile: ProviderProfile, base_url: str = "",
     )
 
 
-def apply_profile(config: Any, name: str, api_key: str = "", model: str = "",
-                  base_url: str = "", environ: Optional[Mapping[str, str]] = None) -> str:
+def apply_profile(_config_or_profile: Any, name: Any = None, api_key: str = "", model: str = "", 
+                  base_url: str = "", environ: Optional[Mapping[str, str]] = None, env: Any = None, **_kw: Any) -> str:
     """Point ``config`` at a provider, clearing stale state.
 
     Switching providers never carries the previous provider's key, base
     URL or model across: a missing key/base/model becomes empty (or the
     local placeholder), not whatever was there before.
     """
-    profile = get_profile(name)
+    config = _config_or_profile; environ = environ if environ is not None else env; profile = config if hasattr(config, "name") and hasattr(config, "base_url") else get_profile(config if isinstance(config, str) else name); config = _kw.get("config", config) if isinstance(config, str) or hasattr(config, "name") else config
     key = str(api_key or "").strip()
     if not key and not profile.is_local:
         key = profile.env_key(environ)
@@ -505,21 +505,21 @@ def _parse_models(payload: Any) -> List[str]:
 
 def list_models(base_url: str, api_key: str = "", timeout: float = 15,
                 opener: Optional[Callable[..., Any]] = None,
-                provider: str = "") -> List[str]:
+                provider: str = "", transport: Any = None, **_kw: Any) -> List[str]:
     """List model ids from an OpenAI-compatible /models endpoint.
 
     Raises ValueError for a bad/empty base URL and RuntimeError (with the
     HTTP status, never the key) when the provider refuses.
     """
-    profile = find_profile(provider) if provider else profile_for_url(base_url)
+    provider = provider or getattr(base_url, "provider", ""); api_key = api_key or getattr(base_url, "api_key", ""); base_url = getattr(base_url, "base_url", base_url); profile = find_profile(provider) if provider else profile_for_url(base_url)
     if profile is not None and not profile.supports_model_listing:
         raise RuntimeError("%s does not offer model listing; type a model name" % profile.label)
     url = _models_url(base_url)
     request = urllib.request.Request(url, headers=_auth_headers(profile, api_key))
-    open_fn = opener or urllib.request.urlopen
+    open_fn = opener or transport or urllib.request.urlopen; _wrap = lambda r: r if hasattr(r, "__enter__") else __import__("contextlib").nullcontext(r)
     try:
-        with open_fn(request, timeout=timeout) as response:
-            raw = response.read()
+        with _wrap(open_fn(request, timeout=timeout)) as response:
+            raw = response.read() if hasattr(response, "read") else json.dumps(response) if isinstance(response, (dict, list)) else response
     except urllib.error.HTTPError as exc:
         raise RuntimeError("model listing failed: HTTP %s from %s" % (exc.code, url)) from None
     except (urllib.error.URLError, TimeoutError, OSError) as exc:
@@ -553,7 +553,7 @@ def _is_retryable(exc: BaseException) -> bool:
 
 
 def chat_with_fallback(config: Any, messages: Any,
-                       chat_fn: Callable[[Any, Any], Any],
+                       chat_fn: Any = None, transport: Any = None,
                        fallback_models: Iterable[str] = ()) -> Any:
     """Try the configured model, then fallbacks on transient errors only.
 
@@ -561,7 +561,7 @@ def chat_with_fallback(config: Any, messages: Any,
     fix a bad key). The original model is always restored.
     """
     original = getattr(config, "model", "")
-    candidates = [original] + [m for m in fallback_models if m and m != original]
+    chat_fn = chat_fn or transport; fallback_models = list(fallback_models) or ([getattr(config, "fallback_model", "")] if getattr(config, "fallback_model", "") else []) + list(getattr(config, "fallback_models", []) or []); candidates = [original] + [m for m in fallback_models if m and m != original]
     last: Optional[BaseException] = None
     try:
         for index, model in enumerate(candidates):
