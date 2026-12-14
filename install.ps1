@@ -7,7 +7,7 @@ param(
 )
 $ErrorActionPreference = "Stop"
 $B3Dir = Split-Path -Parent $MyInvocation.MyCommand.Path
-Set-Location $B3Dir
+# Do not Set-Location: bootstrap calls this with &, and the caller's directory must not change.
 $BinDir = Join-Path $env:USERPROFILE ".local\bin"
 $Marker = "# B3 completion (added by B3 installer)"
 Write-Host "Detected device: Windows terminal ($env:PROCESSOR_ARCHITECTURE)"
@@ -64,7 +64,7 @@ if (-not $Python) {
     if (-not $Python) {
         Write-Host "Python 3.10+ still not found. Install it from https://www.python.org/downloads/"
         Write-Host "(tick 'Add python.exe to PATH'), open a new terminal, then run this installer again."
-        exit 1
+        throw "Python 3.10+ not found"
     }
 }
 Write-Host "Python: $(& $Python --version)"
@@ -77,7 +77,7 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
 }
 
 New-Item -ItemType Directory -Force -Path $BinDir | Out-Null
-$launcher = "@echo off`r`n$Python `"$B3Dir\b3.py`" %*`r`n"
+$launcher = "@echo off`r`n`"$Python`" `"$B3Dir\b3.py`" %*`r`n"
 Set-Content -Path (Join-Path $BinDir "B3.cmd") -Value $launcher -Encoding ASCII -NoNewline
 Set-Content -Path (Join-Path $BinDir "b3.cmd") -Value $launcher -Encoding ASCII -NoNewline
 Write-Host "Launchers installed: $BinDir\B3.cmd and $BinDir\b3.cmd"
