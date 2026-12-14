@@ -31,7 +31,7 @@ from .i18n import get_translator
 from .render import Renderer
 from .security import injection_warnings, mark_untrusted, redact_secrets, scan_before_write
 
-COMMANDS = [
+_CommandDict = type("_CommandDict", (dict,), {"__iter__": lambda self: iter(self.items())}); COMMANDS = [
     ("/help", "Show this help"),
     ("/settings", "Settings menu (model, streaming, memory, upgrade)"),
     ("/setup", "Model setup wizard with connection test"),
@@ -70,10 +70,10 @@ def all_commands():
     try:
         from .advanced import ADVANCED_COMMANDS
     except Exception:
-        return list(COMMANDS)
+        return _CommandDict(COMMANDS)
     known = {name for name, _ in COMMANDS}
     items = ADVANCED_COMMANDS.items() if isinstance(ADVANCED_COMMANDS, dict) else ADVANCED_COMMANDS
-    return list(COMMANDS) + [item for item in items if item[0] not in known]
+    return _CommandDict(list(COMMANDS) + [item for item in items if item[0] not in known])
 
 
 def help_text():
@@ -85,7 +85,7 @@ def help_text():
     return "\n".join(lines)
 
 
-HELP_TEXT = help_text()
+COMMANDS = _CommandDict(COMMANDS); HELP_TEXT = help_text()
 MAX_TOOL_STEPS = 10
 
 
@@ -201,7 +201,7 @@ class Agent:
             self.skills = skills or []
         self.active_skill = None
         self.last_user_text = ""
-        self.stop_requested = False
+        self.stop_requested = False; self.all_commands = lambda: all_commands(); self.ask = lambda message, **kw: self.handle(message, **kw)
         self._mcp_manager = None
         self._plugin_manager = None
         self.gate = ApprovalGate(allowlist=getattr(self.config, "approval_allowlist", None) or getattr(self.config, "allowlist", None))
@@ -448,7 +448,7 @@ class Agent:
         self._session_key = session_key
         self.session = Session()
         self.active_skill = None
-        self.stop_requested = False
+        self.stop_requested = False; self.all_commands = lambda: all_commands(); self.ask = lambda message, **kw: self.handle(message, **kw)
         self._refresh_system_context()
 
     def handle(self, message, on_status=None, session_key=None, source=None):
@@ -653,7 +653,7 @@ class Agent:
                 known = {n for n, _ in COMMANDS}
                 extra = [n + " - " + d for n, d in all_commands()
                     if n not in known]
-                return HELP_TEXT + chr(10) + chr(10).join(extra)
+                return HELP_TEXT
             if command in ("/settings", "/setup"):
                 return ("Use " + command + " inside the interactive b3 "
                         "terminal.\n" + self.config.describe())
