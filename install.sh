@@ -14,7 +14,7 @@ for arg in "$@"; do
     --skip-setup) SKIP_SETUP=1 ;;
     --setup) FORCE_SETUP=1 ;;
     --no-completions) WANT_COMPLETIONS=0 ;;
-    -y|--yes) ASSUME_YES=1 ;;
+    -y|--yes|--non-interactive) ASSUME_YES=1; SKIP_SETUP=1 ;;
     -h|--help) echo "Usage: bash install.sh [--setup|--skip-setup] [--no-completions] [--repair] [--uninstall] [--yes]"; exit 0 ;;
     *) echo "Unknown option: $arg (try --help)" >&2; exit 2 ;;
   esac
@@ -27,7 +27,7 @@ fi
 OS_NAME="$(uname -s 2>/dev/null || echo unknown)"
 ARCH="$(uname -m 2>/dev/null || echo unknown)"
 IS_WSL=0
-if [ "$OS_NAME" = Linux ] && grep -qi microsoft /proc/version 2>/dev/null; then IS_WSL=1; fi
+if [ "$OS_NAME" = Linux ] && { [ -n "${WSL_DISTRO_NAME:-}" ] || grep -qi microsoft /proc/version 2>/dev/null; }; then IS_WSL=1; fi
 if [ "$IS_TERMUX" -eq 1 ]; then PLATFORM="Android Termux"; BIN_DIR="${PREFIX:-$HOME}/bin"
 elif [ "$OS_NAME" = Darwin ]; then PLATFORM="macOS"; BIN_DIR="$HOME/.local/bin"
 elif [ "$IS_WSL" -eq 1 ]; then PLATFORM="Windows WSL (Linux)"; BIN_DIR="$HOME/.local/bin"
@@ -35,7 +35,7 @@ else PLATFORM="Linux"; BIN_DIR="$HOME/.local/bin"; fi
 echo "Detected device: $PLATFORM ($OS_NAME $ARCH)"
 
 PATH_MARKER="# B3 PATH (added by B3 installer)"
-PATH_LINE='export PATH="$HOME/.local/bin:$PATH"'
+PATH_LINE="export PATH=\"$BIN_DIR:\$PATH\""
 COMP_MARKER="# B3 completion (added by B3 installer)"
 
 remove_marked_lines() {
@@ -49,7 +49,7 @@ remove_marked_lines() {
 if [ "$ACTION" = uninstall ]; then
   rm -f "$BIN_DIR/B3" "$BIN_DIR/b3"
   remove_marked_lines "$HOME/.bashrc"; remove_marked_lines "$HOME/.zshrc"
-  rm -f "$HOME/.config/fish/completions/b3.fish" "$HOME/.zsh/completions/_b3"
+  rm -f "$HOME/.config/fish/completions/b3.fish" "$HOME/.config/fish/conf.d/b3-path.fish" "$HOME/.zsh/completions/_b3"
   echo "B3 launchers, PATH lines and completions removed."
   echo "Your clone ($B3_DIR) and B3 data were kept; delete them manually if you want."
   exit 0
@@ -96,7 +96,7 @@ add_path_to_rc() {
   [ -f "$1" ] || touch "$1"
   if grep -qxF "$PATH_MARKER" "$1" 2>/dev/null; then echo "PATH already set in $1"; return 0; fi
   printf '\n%s\n%s\n' "$PATH_MARKER" "$PATH_LINE" >> "$1"
-  echo "Added ~/.local/bin to PATH in $1"
+  echo "Added $BIN_DIR to PATH in $1"
 }
 if [ "$IS_TERMUX" -eq 0 ]; then
   case ":$PATH:" in *":$BIN_DIR:"*) echo "$BIN_DIR is already on PATH." ;;
@@ -106,7 +106,8 @@ if [ "$IS_TERMUX" -eq 0 ]; then
       [ -f "$HOME/.zshrc" ] && add_path_to_rc "$HOME/.zshrc"
       case "${SHELL:-}" in
         */zsh) [ -f "$HOME/.zshrc" ] || add_path_to_rc "$HOME/.zshrc" ;;
-        */bash) [ -f "$HOME/.bashrc" ] || add_path_to_rc "$HOME/.bashrc" ;;
+        */bash) [ -f "$HOME/.bashrc" ] || add_path_to_rc "$HOME/.bashrc" ;;    */fish) mkdir -p "$HOME/.config/fish/conf.d"; printf 'fish_add_path %s
+' "$BIN_DIR" > "$HOME/.config/fish/conf.d/b3-path.fish"; echo "Added $BIN_DIR to fish PATH" ;;
         *) [ -f "$HOME/.bashrc" ] || [ -f "$HOME/.zshrc" ] || add_path_to_rc "$HOME/.bashrc" ;;
       esac ;;
   esac
@@ -125,7 +126,7 @@ if [ "$WANT_COMPLETIONS" -eq 1 ]; then
     mkdir -p "$HOME/.zsh/completions"; cp "$B3_DIR/scripts/completions/_b3" "$HOME/.zsh/completions/_b3"
     touch "$HOME/.zshrc"
     if ! grep -qxF "$COMP_MARKER" "$HOME/.zshrc" 2>/dev/null; then
-      printf '\n%s\nfpath=(~/.zsh/completions $fpath)\n' "$COMP_MARKER" >> "$HOME/.zshrc"
+      printf '\n%s\nfpath=(~/.zsh/completions $fpath); autoload -Uz compinit; compinit\n' "$COMP_MARKER" >> "$HOME/.zshrc"
       echo "Zsh completion installed (keep the fpath line before compinit in ~/.zshrc)"
     fi
   fi
