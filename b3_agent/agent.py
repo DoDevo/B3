@@ -86,6 +86,15 @@ def help_text():
 
 
 COMMANDS = _CommandDict(COMMANDS); HELP_TEXT = help_text()
+# Slash popup suggestions: canonical core commands only. Adapted from
+# Hermes Agent (NousResearch/hermes-agent, MIT License; see NOTICE.md)
+# hermes_cli/commands.py, renamed for B3: COMMANDS is the full registry
+# for /help and dispatch, with alias/advanced names merged in below,
+# while SLASH_COMMANDS is the popup surface snapshot taken before that
+# merge. Keeping them separate means typing /mo suggests only /model,
+# not the /moa alias or /models variant; those remain dispatchable
+# and listed in /help (test_b3 slash_filter, cli self_check).
+SLASH_COMMANDS = list(COMMANDS)
 MAX_TOOL_STEPS = 10
 
 
