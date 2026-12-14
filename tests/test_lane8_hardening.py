@@ -127,7 +127,7 @@ def test_logging_validation_and_names():
 
 class Lane8HardeningTests(_unittest.TestCase):
     def _run(self, fn):
-        import inspect, tempfile
+        import inspect, tempfile; from pathlib import Path
         kwargs = {}
         if "tmp_path" in inspect.signature(fn).parameters:
             kwargs["tmp_path"] = Path(tempfile.mkdtemp())
