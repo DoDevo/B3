@@ -397,8 +397,8 @@ def _convert_state_db(source, dest_root, data_dir, created):
             except Exception:
                 pass  # JSON copy above is the portable record
             converted += 1
-            except sqlite3.DatabaseError:
-                   return 0
+        except sqlite3.DatabaseError:
+               return 0
     finally:
         conn.close()
     return converted
