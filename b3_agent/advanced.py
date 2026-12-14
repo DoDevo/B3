@@ -87,7 +87,7 @@ def _lane_command(agent, command, arg):
             action, _, rest = arg.partition(" ")
             handler = getattr(module, action + "_proposal", None)
             return str(handler(rest.strip())) if handler else "Use /proposals approve|reject <id>"
-        return str(func(arg.split())) if command in ("/eval", "/batch") and arg else ((str(func(arg)) if arg else str(func())) if command not in ("/eval", "/batch") else "Usage: " + command + " <input file> [options]" if command in ("/eval", "/batch") else str(func(arg) if arg else func())
+            return str(func(arg.split())) if command in ("/eval", "/batch") and arg else ((str(func(arg)) if arg else str(func())) if command not in ("/eval", "/batch") else "Usage: " + command + " <input file> [options]")
     except TypeError:
         return str(func())
     except Exception as exc:
