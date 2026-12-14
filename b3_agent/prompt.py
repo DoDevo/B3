@@ -572,34 +572,34 @@ class Prompt:
             restore = termios.tcgetattr(fd)
             tty.setcbreak(fd)
             sys.stdout.write("\x1b[?2004h")  # bracketed paste on
-                row = 0
+        row = 0
+        try:
+            row = self._draw(editor, label, 0)
+            while True:
                 try:
-                    row = self._draw(editor, label, 0)
-                    while True:
-                        try:
-                            key = get_key()
-                        except KeyboardInterrupt:
-                            key = "ctrl-c"
-                        except EOFError:
-                            key = "ctrl-d"
-                        action = editor.handle(key)
-                        if action == "submit":
-                            self._draw(editor, label, row, final=" ")
-                            return editor.buffer
-                        if action == "cancel":
-                            self._draw(editor, label, row, final="^C")
-                            return ""
-                        if action == "eof":
-                            self._draw(editor, label, row, final=" ")
-                            raise EOFError
-                        if action == "clear":
-                            sys.stdout.write("\x1b[2J\x1b[H")
-                            row = 0
-                        row = self._draw(editor, label, row)
-                finally:
-                    if restore is not None:
-                        import termios
-        
-                        sys.stdout.write("\x1b[?2004l")
-                        sys.stdout.flush()
-                        termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, restore)
+                    key = get_key()
+                except KeyboardInterrupt:
+                    key = "ctrl-c"
+                except EOFError:
+                    key = "ctrl-d"
+                action = editor.handle(key)
+                if action == "submit":
+                    self._draw(editor, label, row, final=" ")
+                    return editor.buffer
+                if action == "cancel":
+                    self._draw(editor, label, row, final="^C")
+                    return ""
+                if action == "eof":
+                    self._draw(editor, label, row, final=" ")
+                    raise EOFError
+                if action == "clear":
+                    sys.stdout.write("\x1b[2J\x1b[H")
+                    row = 0
+                row = self._draw(editor, label, row)
+        finally:
+            if restore is not None:
+                import termios
+
+                sys.stdout.write("\x1b[?2004l")
+                sys.stdout.flush()
+                termios.tcsetattr(sys.stdin.fileno(), termios.TCSADRAIN, restore)
