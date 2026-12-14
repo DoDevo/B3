@@ -5,3 +5,8 @@ All rights reserved.
 You may clone and run B3 for personal use. No other use, copying,
 modification, or redistribution is permitted without written permission
 from the copyright holder.
+
+
+Third-party portions
+
+Portions of B3 are derived from NousResearch/hermes-agent, Copyright (c) 2025 Nous Research, used under the MIT License. Those portions remain subject to the MIT License; the full MIT text and attribution are in NOTICE.md. B3 modifications, branding, and packaging are by MD BIPLOB HOSSAIN. No Nous Research trademarks, logos, OAuth client IDs, or secrets are used.
