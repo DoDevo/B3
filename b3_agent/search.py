@@ -725,12 +725,12 @@ def _search_prune_sessions(self, older_than_days=90, keep=0,
     pinned and the newest ``keep``/``keep_recent`` survive). Returns the
     pruned session ids; a dry run changes neither store nor index.
     """
-        from .session import prune_sessions as _prune
-        ids = _prune(db, older_than_days=older_than_days, keep=keep,
+    from .session import prune_sessions as _prune
+    ids = _prune(db, older_than_days=older_than_days, keep=keep,
                      dry_run=dry_run, **kw)
-        if ids and not dry_run:
-            self.rebuild()
-        return ids
+    if ids and not dry_run:
+        self.rebuild()
+    return ids
 
 
 SearchIndex.reload = _search_reload
