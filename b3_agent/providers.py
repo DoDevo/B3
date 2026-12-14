@@ -1,34 +1,50 @@
 """Provider catalogue, model listing, fallback and doctor for B3.
 
 Original B3 implementation by MD BIPLOB HOSSAIN. B3 speaks one
-OpenAI-compatible shape to any base URL. The catalogue mirrors the provider
+OpenAI-compatible shape to any base URL. The catalogue covers the provider
 set a professional terminal agent offers: API-key providers, OAuth/device
-providers, local servers and a custom endpoint. Where a provider only
-supports another app's proprietary OAuth client, B3 says so honestly and
-connects with the user's own API key/custom base URL instead of faking it.
-Secrets are redacted in every report.
-"""
+providers, cloud providers, local servers and a custom endpoint. Where a
+provider only supports another app's proprietary OAuth client, B3 says so
+honestly and connects with the user's own API key/custom base URL instead
+of impersonating that client. Secrets are redacted in every report.
 
+Parity notes (adapted, not copied): some providers' native transport is
+not OpenAI-shaped (Anthropic/MiniMax/Kimi messages, Bedrock SigV4, Vertex
+ADC, Azure Entra). For those, ``base_url`` is the provider's
+OpenAI-compatible endpoint where one exists and ``transport``/``notes``
+state what the generic client cannot do, rather than pretending it works.
+"""
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
+import re
 import sys
+import urllib.error
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Tuple
 from urllib.parse import urlparse
 
 from .auth import CredentialStore, connected_status
 from .platform_detect import data_dir
+
 try:
     from .platform_detect import detect_platform as detect
-except ImportError:
+except ImportError:  # pragma: no cover - platform module always ships
     def detect():
         return sys.platform
 
-AUTH_TYPES = ("api_key", "oauth_browser", "device_code", "local", "custom")
+AUTH_TYPES = (
+    "api_key", "oauth_browser", "oauth_external", "device_code",
+    "local", "custom", "aws", "gcp", "azure",
+)
+
+# Placeholder keys local servers accept/ignore. They are not secrets and
+# must never be treated as a real credential for a remote provider.
+LOCAL_PLACEHOLDERS = frozenset({"ollama", "lmstudio", "local", "lm-studio", "none"})
 
 
 @dataclass(frozen=True)
@@ -36,232 +52,572 @@ class ProviderProfile:
     name: str
     label: str
     base_url: str
-    default_model: str
+    default_model: str = ""
     needs_key: bool = True
     notes: str = ""
     auth_type: str = "api_key"
     auth_url: str = ""
     env_var: str = ""
+    aliases: Tuple[str, ...] = ()
+    extra_env_vars: Tuple[str, ...] = ()
+    base_env_vars: Tuple[str, ...] = ()
+    # True when a key may legitimately be blank (custom/local/cloud IAM).
+    key_optional: bool = False
+    supports_model_listing: bool = True
+    transport: str = "openai"
+
+    @property
+    def all_env_vars(self) -> Tuple[str, ...]:
+        seen: List[str] = []
+        for var in (self.env_var,) + tuple(self.extra_env_vars):
+            if var and var not in seen:
+                seen.append(var)
+        return tuple(seen)
+
+    @property
+    def is_local(self) -> bool:
+        return self.auth_type == "local"
+
+    def env_key(self, environ: Optional[Mapping[str, str]] = None) -> str:
+        env = os.environ if environ is None else environ
+        for var in self.all_env_vars:
+            value = str(env.get(var, "") or "").strip()
+            if value and not is_placeholder_key(value):
+                return value
+        return ""
+
+    def env_base_url(self, environ: Optional[Mapping[str, str]] = None) -> str:
+        env = os.environ if environ is None else environ
+        for var in self.base_env_vars:
+            value = str(env.get(var, "") or "").strip()
+            if value:
+                return value
+        return ""
 
 
-def _p(name, label, base, model="", auth="api_key", url="", env="", notes=""):
-    return ProviderProfile(name, label, base, model, auth not in {"local"}, notes, auth, url, env)
+def _p(name, label, base, model="", auth="api_key", url="", env="", notes="",
+       aliases=(), extra_env=(), base_env=(), key_optional=False,
+       listing=True, transport="openai"):
+    return ProviderProfile(
+        name, label, base, model, auth != "local", notes, auth, url, env,
+        tuple(aliases), tuple(extra_env), tuple(base_env), key_optional,
+        listing, transport,
+    )
 
 
 # id, label, base_url, default_model, auth_type, auth/key URL, env var, notes
 _CATALOGUE = [
-    ("nous", "Nous Portal", "https://inference-api.nousresearch.com/v1", "", "api_key",
-     "https://portal.nousresearch.com", "NOUS_API_KEY",
-     "Log in at the Nous Portal, create or copy your own Nous API key there, then paste it into B3 (hidden). B3 does not use another app's OAuth client. API use draws on Nous Portal credits/subscription; check your balance in the portal. B3 can also use your own Nous API key."),
-    ("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openrouter/free", "api_key",
-     "https://openrouter.ai/keys", "OPENROUTER_API_KEY", "One key, many models; free models end with :free."),
-    ("openai", "OpenAI", "https://api.openai.com/v1", "", "api_key",
-     "https://platform.openai.com/api-keys", "OPENAI_API_KEY", ""),
-    ("openai-codex", "OpenAI Codex (ChatGPT)", "", "", "oauth_browser",
-     "https://auth.openai.com/oauth/authorize", "",
-     "ChatGPT subscription OAuth is tied to OpenAI's own clients; B3 cannot impersonate it. Use the openai provider with your API key instead."),
-    ("anthropic", "Anthropic", "https://api.anthropic.com/v1", "", "api_key",
-     "https://console.anthropic.com/settings/keys", "ANTHROPIC_API_KEY", "OpenAI-compatible endpoint."),
-    ("google-gemini", "Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "", "api_key",
-     "https://aistudio.google.com/apikey", "GEMINI_API_KEY", ""),
-    ("xai", "xAI", "https://api.x.ai/v1", "", "api_key",
-     "https://console.x.ai", "XAI_API_KEY", "API key, or xAI account OAuth in supported clients."),
-    ("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat", "api_key",
-     "https://platform.deepseek.com/api_keys", "DEEPSEEK_API_KEY", ""),
-    ("alibaba", "Alibaba Qwen", "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "", "api_key",
-     "https://modelstudio.console.alibabacloud.com", "DASHSCOPE_API_KEY", ""),
-    ("alibaba-coding-plan", "Alibaba Coding Plan", "", "", "api_key", "", "", "Use the base URL from your Coding Plan console."),
-    ("qwen-oauth", "Qwen (OAuth)", "", "", "device_code", "https://chat.qwen.ai", "",
-     "Qwen account device flow is tied to Qwen's own client; use alibaba with your API key in B3."),
-    ("kimi-coding", "Kimi Coding", "", "", "api_key", "https://platform.moonshot.ai", "MOONSHOT_API_KEY",
-     "Use the base URL from your Kimi/Moonshot console."),
-    ("minimax", "MiniMax", "https://api.minimax.io/v1", "", "api_key",
-     "https://platform.minimax.io", "MINIMAX_API_KEY", "API key, or MiniMax account OAuth in supported clients."),
-    ("zai", "Z.AI (GLM)", "https://api.z.ai/api/paas/v4", "", "api_key",
-     "https://z.ai/model-api", "ZAI_API_KEY", ""),
-    ("ollama", "Ollama (local)", "http://localhost:11434/v1", "llama3.1", "local", "", "",
-     "Runs on your machine; any non-empty key value works."),
-    ("ollama-cloud", "Ollama Cloud", "https://ollama.com/v1", "", "api_key",
-     "https://ollama.com/settings/keys", "OLLAMA_API_KEY", ""),
-    ("lmstudio", "LM Studio (local)", "http://localhost:1234/v1", "", "local", "", "", "Local OpenAI-compatible server."),
-    ("local", "Local server", "http://localhost:1234/v1", "", "local", "", "", "Any local OpenAI-compatible server."),
-    ("custom", "Custom OpenAI-compatible", "", "", "custom", "", "", "Any base URL, key and model your provider documents."),
-    ("actual", "Actual", "", "", "api_key", "", "", "Use the base URL from the provider console."),
-    ("ai-gateway", "AI Gateway", "", "", "api_key", "", "", "Use the gateway base URL from your provider."),
-    ("arcee", "Arcee", "https://api.arcee.ai/v1", "", "api_key", "", "ARCEE_API_KEY", ""),
-    ("azure-foundry", "Azure AI Foundry", "", "", "api_key", "https://ai.azure.com", "AZURE_API_KEY",
-     "Base URL includes your Azure resource name."),
-    ("bedrock", "AWS Bedrock", "", "", "api_key", "https://console.aws.amazon.com/bedrock", "",
-     "Bedrock uses AWS SigV4 signing, not a plain API key; use an OpenAI-compatible gateway in B3."),
-    ("commandcode", "Command Code", "", "", "api_key", "", "", "Use the base URL from the provider console."),
-    ("deepinfra", "DeepInfra", "https://api.deepinfra.com/v1/openai", "", "api_key",
-     "https://deepinfra.com/dash/api_keys", "DEEPINFRA_API_KEY", ""),
-    ("fireworks", "Fireworks", "https://api.fireworks.ai/inference/v1", "", "api_key",
-     "https://fireworks.ai/api-keys", "FIREWORKS_API_KEY", ""),
-    ("gmi", "GMI", "", "", "api_key", "", "", "Use the base URL from the provider console."),
-    ("huggingface", "Hugging Face", "https://router.huggingface.co/v1", "", "api_key",
-     "https://huggingface.co/settings/tokens", "HF_TOKEN", ""),
-    ("kilocode", "Kilo Code", "", "", "api_key", "", "", "Use the base URL from the provider console."),
-    ("meta-ai", "Meta AI", "", "", "api_key", "", "", "Use the base URL from the provider console."),
-    ("nebius-token-factory", "Nebius Token Factory", "https://api.tokenfactory.nebius.com/v1", "", "api_key",
-     "", "NEBIUS_API_KEY", ""),
-    ("novita", "Novita", "https://api.novita.ai/v3/openai", "", "api_key",
-     "https://novita.ai/settings/key-management", "NOVITA_API_KEY", ""),
-    ("nvidia", "NVIDIA", "https://integrate.api.nvidia.com/v1", "", "api_key",
-     "https://build.nvidia.com", "NVIDIA_API_KEY", ""),
-    ("opencode-zen", "OpenCode Zen", "https://opencode.ai/zen/v1", "", "api_key", "", "", ""),
-    ("router", "Router", "", "", "api_key", "", "", "Use the base URL from the provider console."),
-    ("stepfun", "StepFun", "https://api.stepfun.com/v1", "", "api_key", "", "STEPFUN_API_KEY", ""),
-    ("tencent-tokenhub", "Tencent TokenHub", "", "", "api_key", "", "", "Use the base URL from the provider console."),
-    ("upstage", "Upstage", "https://api.upstage.ai/v1", "", "api_key", "", "UPSTAGE_API_KEY", ""),
-    ("vertex", "Google Vertex AI", "", "", "api_key", "https://console.cloud.google.com/vertex-ai", "",
-     "Vertex uses Google Cloud auth; use google-gemini with an API key in B3."),
-    ("xiaomi", "Xiaomi", "https://api.xiaomimimo.com/v1", "", "api_key", "", "", ""),
+    _p("nous", "Nous Portal", "https://inference-api.nousresearch.com/v1", "",
+       "api_key", "https://portal.nousresearch.com", "NOUS_API_KEY",
+       "Log in at the Nous Portal, add credits, create or copy your own Nous "
+       "API key there, then paste it into B3 (hidden input). B3 never sees "
+       "your portal password.", aliases=("nous-portal", "portal", "nousresearch")),
+    _p("openrouter", "OpenRouter", "https://openrouter.ai/api/v1", "openrouter/free",
+       "api_key", "https://openrouter.ai/keys", "OPENROUTER_API_KEY",
+       "One key, many models; free models end with :free.",
+       base_env=("OPENROUTER_BASE_URL",)),
+    _p("openai", "OpenAI", "https://api.openai.com/v1", "", "api_key",
+       "https://platform.openai.com/api-keys", "OPENAI_API_KEY", "",
+       base_env=("OPENAI_BASE_URL", "OPENAI_API_BASE")),
+    _p("openai-codex", "OpenAI Codex (ChatGPT)", "https://chatgpt.com/backend-api/codex", "",
+       "oauth_external", "https://chatgpt.com", "",
+       "ChatGPT subscription OAuth is tied to OpenAI's own clients; B3 cannot "
+       "impersonate it. Use the openai provider with your own API key, or a "
+       "custom base URL you are entitled to use.",
+       aliases=("codex", "chatgpt", "openai_codex"), key_optional=True,
+       listing=False, transport="external"),
+    _p("anthropic", "Anthropic", "https://api.anthropic.com/v1", "", "api_key",
+       "https://console.anthropic.com/settings/keys", "ANTHROPIC_API_KEY",
+       "OpenAI-compatible endpoint; model listing uses x-api-key. Native "
+       "Messages-only features are not available through this transport.",
+       aliases=("claude",), extra_env=("ANTHROPIC_TOKEN",),
+       base_env=("ANTHROPIC_BASE_URL",)),
+    _p("google-gemini", "Google Gemini",
+       "https://generativelanguage.googleapis.com/v1beta/openai", "", "api_key",
+       "https://aistudio.google.com/apikey", "GEMINI_API_KEY", "",
+       aliases=("gemini", "google", "google_ai"), extra_env=("GOOGLE_API_KEY",)),
+    _p("xai", "xAI", "https://api.x.ai/v1", "", "api_key",
+       "https://console.x.ai", "XAI_API_KEY", "",
+       aliases=("grok", "x-ai", "x.ai")),
+    _p("deepseek", "DeepSeek", "https://api.deepseek.com/v1", "deepseek-chat",
+       "api_key", "https://platform.deepseek.com/api_keys", "DEEPSEEK_API_KEY", ""),
+    _p("alibaba", "Alibaba Cloud (DashScope)",
+       "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "", "api_key",
+       "https://bailian.console.alibabacloud.com", "DASHSCOPE_API_KEY",
+       "International endpoint; set DASHSCOPE_BASE_URL for a regional endpoint.",
+       aliases=("dashscope", "aliyun", "bailian"), extra_env=("ALIBABA_API_KEY",),
+       base_env=("DASHSCOPE_BASE_URL", "ALIBABA_BASE_URL")),
+    _p("alibaba-coding-plan", "Alibaba Coding Plan",
+       "https://coding-intl.dashscope.aliyuncs.com/v1", "qwen3-coder-plus",
+       "api_key", "https://bailian.console.alibabacloud.com",
+       "ALIBABA_CODING_PLAN_API_KEY", "Coding-plan keys are not DashScope keys.",
+       aliases=("alibaba-coding", "coding-plan"), extra_env=("DASHSCOPE_API_KEY",),
+       base_env=("ALIBABA_CODING_PLAN_BASE_URL",)),
+    _p("qwen-oauth", "Qwen", "https://portal.qwen.ai/v1", "", "oauth_external",
+       "https://chat.qwen.ai", "QWEN_API_KEY",
+       "Qwen OAuth is tied to Qwen's own clients; B3 cannot impersonate it. "
+       "Use your own Qwen/DashScope API key (see alibaba) or a custom base URL.",
+       aliases=("qwen", "qwen-portal"), key_optional=True, transport="external"),
+    _p("kimi-coding", "Kimi Coding", "https://api.kimi.com/coding/v1", "kimi-for-coding",
+       "api_key", "https://www.kimi.com/code", "KIMI_API_KEY",
+       "Kimi Code plan endpoint (OpenAI-compatible path). Moonshot platform "
+       "keys use a different endpoint: connect custom with that base URL.",
+       aliases=("kimi", "moonshot"), extra_env=("KIMI_CODING_API_KEY",),
+       base_env=("KIMI_BASE_URL",)),
+    _p("minimax", "MiniMax", "https://api.minimax.io/v1", "", "api_key",
+       "https://platform.minimax.io", "MINIMAX_API_KEY",
+       "OpenAI-compatible endpoint; set MINIMAX_BASE_URL for the CN endpoint.",
+       extra_env=("MINIMAX_CN_API_KEY",), base_env=("MINIMAX_BASE_URL",)),
+    _p("zai", "Z.AI (GLM)", "https://api.z.ai/api/paas/v4", "", "api_key",
+       "https://z.ai/manage-apikey/apikey-list", "GLM_API_KEY", "",
+       aliases=("glm", "z-ai", "z.ai", "zhipu"),
+       extra_env=("ZAI_API_KEY", "Z_AI_API_KEY"), base_env=("ZAI_BASE_URL",)),
+    _p("ollama", "Ollama (local)", "http://localhost:11434/v1", "", "local",
+       "https://ollama.com/download", "OLLAMA_API_KEY",
+       "No key needed; run ollama serve and pull a model first.",
+       aliases=("ollama-local",), base_env=("OLLAMA_HOST", "OLLAMA_BASE_URL")),
+    _p("ollama-cloud", "Ollama Cloud", "https://ollama.com/v1", "", "api_key",
+       "https://ollama.com/settings/keys", "OLLAMA_API_KEY", "",
+       aliases=("ollama_cloud",)),
+    _p("lmstudio", "LM Studio (local)", "http://127.0.0.1:1234/v1", "", "local",
+       "https://lmstudio.ai", "LM_API_KEY",
+       "No key needed; start the LM Studio local server and load a model. "
+       "LM_API_KEY is only needed if you enabled server authentication.",
+       aliases=("lm-studio", "lm_studio"), extra_env=("LMSTUDIO_API_KEY",),
+       base_env=("LM_BASE_URL", "LMSTUDIO_BASE_URL")),
+    _p("local", "Local server", "http://localhost:1234/v1", "", "local", "", "",
+       "Any local OpenAI-compatible server; no key needed.",
+       aliases=("local-llm",), base_env=("LOCAL_BASE_URL",)),
+    _p("custom", "Custom endpoint", "", "", "custom", "", "CUSTOM_API_KEY",
+       "Any OpenAI-compatible base URL. A key is optional: leave it blank "
+       "for a no-key endpoint.", aliases=("custom-endpoint", "byo"),
+       base_env=("CUSTOM_BASE_URL",), key_optional=True),
+    _p("actual", "Actual", "https://api.actual.inc/v1", "", "api_key",
+       "https://actual.inc", "ACTUAL_API_KEY", ""),
+    _p("ai-gateway", "Vercel AI Gateway", "https://ai-gateway.vercel.sh/v1", "",
+       "api_key", "https://vercel.com/ai-gateway", "AI_GATEWAY_API_KEY", "",
+       aliases=("vercel", "vercel-ai-gateway")),
+    _p("arcee", "Arcee AI", "https://api.arcee.ai/api/v1", "", "api_key",
+       "https://arcee.ai", "ARCEEAI_API_KEY", "", extra_env=("ARCEE_API_KEY",)),
+    _p("azure-foundry", "Azure AI Foundry", "", "", "azure",
+       "https://ai.azure.com", "AZURE_FOUNDRY_API_KEY",
+       "Needs your own Azure resource endpoint (AZURE_FOUNDRY_BASE_URL) and "
+       "deployment/model name. Entra ID sign-in is not done by the generic "
+       "client; use a resource API key.",
+       aliases=("azure", "azure-openai"),
+       extra_env=("AZURE_API_KEY", "AZURE_OPENAI_API_KEY"),
+       base_env=("AZURE_FOUNDRY_BASE_URL", "AZURE_OPENAI_ENDPOINT", "AZURE_BASE_URL"),
+       key_optional=True, transport="azure"),
+    _p("bedrock", "Amazon Bedrock", "", "", "aws",
+       "https://aws.amazon.com/bedrock", "AWS_BEARER_TOKEN_BEDROCK",
+       "Set AWS_REGION (or BEDROCK_BASE_URL). A Bedrock API key works as a "
+       "bearer token; IAM SigV4 signing is not done by the generic client, "
+       "so plain AWS access keys alone will not authenticate chat.",
+       aliases=("aws", "amazon-bedrock"),
+       extra_env=("AWS_ACCESS_KEY_ID",), base_env=("BEDROCK_BASE_URL",),
+       key_optional=True, transport="aws"),
+    _p("commandcode", "CommandCode", "https://api.commandcode.ai/provider/v1", "",
+       "api_key", "https://commandcode.ai", "COMMANDCODE_API_KEY", "",
+       aliases=("command-code",)),
+    _p("deepinfra", "DeepInfra", "https://api.deepinfra.com/v1/openai", "",
+       "api_key", "https://deepinfra.com/dash/api_keys", "DEEPINFRA_API_KEY", ""),
+    _p("fireworks", "Fireworks AI", "https://api.fireworks.ai/inference/v1", "",
+       "api_key", "https://fireworks.ai/account/api-keys", "FIREWORKS_API_KEY", ""),
+    _p("gmi", "GMI Cloud", "https://api.gmi-serving.com/v1", "", "api_key",
+       "https://www.gmicloud.ai", "GMI_API_KEY", "", aliases=("gmi-cloud",)),
+    _p("huggingface", "Hugging Face", "https://router.huggingface.co/v1", "",
+       "api_key", "https://huggingface.co/settings/tokens", "HF_TOKEN", "",
+       aliases=("hf", "hugging-face"), extra_env=("HUGGINGFACE_API_KEY", "HUGGING_FACE_HUB_TOKEN")),
+    _p("kilocode", "Kilo Code", "https://api.kilo.ai/api/gateway", "", "api_key",
+       "https://kilo.ai", "KILOCODE_API_KEY", "",
+       aliases=("kilo", "kilo-code"), extra_env=("KILO_API_KEY",)),
+    _p("meta-ai", "Meta AI", "https://api.meta.ai/v1", "", "api_key",
+       "https://api.meta.ai", "MODEL_API_KEY", "",
+       aliases=("meta", "llama-api"), extra_env=("META_API_KEY",)),
+    _p("nebius", "Nebius Token Factory", "https://api.tokenfactory.nebius.com/v1", "",
+       "api_key", "https://console.nebius.com", "NEBIUS_API_KEY", "",
+       aliases=("nebius-token-factory", "token-factory")),
+    _p("novita", "Novita AI", "https://api.novita.ai/openai", "", "api_key",
+       "https://novita.ai", "NOVITA_API_KEY", ""),
+    _p("nvidia", "NVIDIA NIM", "https://integrate.api.nvidia.com/v1", "", "api_key",
+       "https://build.nvidia.com", "NVIDIA_API_KEY", "",
+       aliases=("nim", "nvidia-nim"), extra_env=("NGC_API_KEY",)),
+    _p("opencode-zen", "OpenCode Zen", "https://opencode.ai/zen/v1", "", "api_key",
+       "https://opencode.ai/auth", "OPENCODE_ZEN_API_KEY", "",
+       aliases=("opencode", "zen"), extra_env=("OPENCODE_API_KEY",)),
+    _p("router", "Router", "https://api.router.com/v1", "", "api_key",
+       "https://router.com", "ROUTER_API_KEY", ""),
+    _p("stepfun", "StepFun", "https://api.stepfun.ai/step_plan/v1", "step-3.5-flash",
+       "api_key", "https://platform.stepfun.ai", "STEPFUN_API_KEY",
+       "Step Plan endpoint; set STEPFUN_BASE_URL for the pay-as-you-go endpoint.",
+       aliases=("step", "stepfun-ai"), base_env=("STEPFUN_BASE_URL",)),
+    _p("tencent", "Tencent TokenHub", "https://tokenhub.tencentmaas.com/v1", "",
+       "api_key", "https://cloud.tencent.com", "TENCENT_TOKENHUB_API_KEY", "",
+       aliases=("tencent-tokenhub", "tokenhub"), extra_env=("TENCENT_API_KEY",)),
+    _p("upstage", "Upstage", "https://api.upstage.ai/v1", "", "api_key",
+       "https://console.upstage.ai", "UPSTAGE_API_KEY", "", aliases=("solar",)),
+    _p("vertex", "Google Vertex AI", "https://aiplatform.googleapis.com/v1", "", "gcp",
+       "https://cloud.google.com/vertex-ai", "GOOGLE_CLOUD_API_KEY",
+       "Needs a Google Cloud project/location endpoint (VERTEX_BASE_URL). "
+       "Application Default Credentials are not minted by the generic "
+       "client; use an API key where your project allows one.",
+       aliases=("vertex-ai", "google-vertex", "gcp"),
+       extra_env=("VERTEX_API_KEY",), base_env=("VERTEX_BASE_URL", "GOOGLE_CLOUD_BASE_URL"),
+       key_optional=True, transport="gcp"),
+    _p("xiaomi", "Xiaomi MiMo", "https://api.xiaomimimo.com/v1", "", "api_key",
+       "https://www.xiaomimimo.com", "XIAOMI_API_KEY", "",
+       aliases=("mimo", "xiaomi-mimo"), extra_env=("MIMO_API_KEY",)),
 ]
-class _ProfileCatalog(dict):
-    # Mapping by provider id; iterating yields the profiles.
 
-    def __iter__(self):
-        return iter(self.values())
+PROFILES: Dict[str, ProviderProfile] = {p.name: p for p in _CATALOGUE}
 
 
-PROFILES: Dict[str, ProviderProfile] = _ProfileCatalog(
-    (row[0], _p(*row)) for row in _CATALOGUE
-)
+def normalize_provider_name(name: Any) -> str:
+    text = str(name or "").strip().lower()
+    text = re.sub(r"[\s_]+", "-", text)
+    return re.sub(r"-+", "-", text).strip("-")
 
 
-def get_profile(name: str) -> Optional[ProviderProfile]:
-    return PROFILES.get((name or "").strip().lower())
+_ALIASES: Dict[str, str] = {}
+for _profile in _CATALOGUE:
+    _ALIASES[normalize_provider_name(_profile.name)] = _profile.name
+    for _alias in _profile.aliases:
+        _ALIASES.setdefault(normalize_provider_name(_alias), _profile.name)
 
 
-def profile_for_url(base_url: str) -> ProviderProfile:
-    host = (urlparse(base_url or "").hostname or "").lower()
-    for profile in PROFILES.values():
-        if profile.base_url and urlparse(profile.base_url).hostname == host and host:
-            return profile
-    if host in {"localhost", "127.0.0.1", "::1"}:
-        return PROFILES["ollama"] if "11434" in (base_url or "") else PROFILES["local"]
-    return PROFILES["custom"]
+def get_profile(name: str) -> ProviderProfile:
+    key = _ALIASES.get(normalize_provider_name(name))
+    if key is None:
+        raise KeyError(
+            "unknown provider %r; known: %s" % (name, ", ".join(sorted(PROFILES)))
+        )
+    return PROFILES[key]
 
 
-def apply_profile(config: Any, name: Any, api_key: str = "", model: str = "") -> str:
-    profile = name if isinstance(name, ProviderProfile) else get_profile(name)
-    if profile is None:
-        return "Unknown provider. See /providers for the full list."
+def find_profile(name: str) -> Optional[ProviderProfile]:
+    try:
+        return get_profile(name)
+    except KeyError:
+        return None
+
+
+def provider_names() -> List[str]:
+    return [p.name for p in _CATALOGUE]
+
+
+def setup_profiles() -> List[ProviderProfile]:
+    """Setup-wizard order: every catalogue provider, Nous first."""
+    return list(_CATALOGUE)
+
+
+def search_profiles(query: str) -> List[ProviderProfile]:
+    needle = normalize_provider_name(query)
+    if not needle:
+        return setup_profiles()
+    return [
+        p for p in _CATALOGUE
+        if needle in normalize_provider_name(p.name)
+        or needle in normalize_provider_name(p.label)
+        or any(needle in normalize_provider_name(a) for a in p.aliases)
+    ]
+
+
+def is_placeholder_key(value: Any) -> bool:
+    return str(value or "").strip().lower() in LOCAL_PLACEHOLDERS
+
+
+def _is_private_host(host: str) -> bool:
+    host = (host or "").strip().lower().strip("[]")
+    if host in {"localhost"} or host.endswith(".local"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_link_local
+
+
+def validate_base_url(url: str, *, allow_http: bool = False) -> str:
+    """Normalize a user-supplied base URL or raise ValueError.
+
+    Rejects embedded credentials/query/fragment (they leak into logs and
+    break path joining) and plain http to a public host, which would send
+    the API key in clear text. Local/LAN http stays allowed.
+    """
+    text = str(url or "").strip().rstrip("/")
+    if not text:
+        raise ValueError("base URL is empty")
+    if "://" not in text:
+        text = "http://" + text if _is_private_host(text.split("/")[0].split(":")[0]) else "https://" + text
+    parsed = urlparse(text)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("base URL must be an http(s) URL: %r" % url)
+    if parsed.username or parsed.password:
+        raise ValueError("base URL must not contain credentials")
+    if parsed.query or parsed.fragment:
+        raise ValueError("base URL must not contain a query string or fragment")
+    if parsed.scheme == "http" and not allow_http and not _is_private_host(parsed.hostname):
+        raise ValueError("refusing plain http to a public host (API key would leak); use https")
+    return text
+
+
+def resolve_base_url(profile: ProviderProfile, base_url: str = "",
+                     environ: Optional[Mapping[str, str]] = None) -> str:
+    """Explicit base > provider base-env > region-derived > catalogue."""
+    env = os.environ if environ is None else environ
+    candidate = str(base_url or "").strip() or profile.env_base_url(env)
+    if candidate:
+        # Ollama's OLLAMA_HOST is often host:port without /v1.
+        if profile.name == "ollama" and not candidate.rstrip("/").endswith("/v1"):
+            candidate = candidate.rstrip("/") + "/v1"
+        return validate_base_url(candidate)
+    if profile.name == "bedrock":
+        region = str(env.get("AWS_REGION") or env.get("AWS_DEFAULT_REGION") or "").strip()
+        if region:
+            if not re.fullmatch(r"[a-z]{2}(?:-gov)?-[a-z]+-\d", region):
+                raise ValueError("invalid AWS region %r" % region)
+            return "https://bedrock-runtime.%s.amazonaws.com" % region
     if profile.base_url:
-        config.base_url = profile.base_url
-    if profile.default_model:
-        config.model = profile.default_model
-    if not profile.needs_key:
-        config.api_key = profile.name
-    if api_key and profile.needs_key:
-        config.api_key = api_key
-    if model:
-        config.model = model
+        return profile.base_url
+    raise ValueError(
+        "%s needs a base URL: pass one or set %s"
+        % (profile.label, " or ".join(profile.base_env_vars) or "CUSTOM_BASE_URL")
+    )
+
+
+def apply_profile(config: Any, name: str, api_key: str = "", model: str = "",
+                  base_url: str = "", environ: Optional[Mapping[str, str]] = None) -> str:
+    """Point ``config`` at a provider, clearing stale state.
+
+    Switching providers never carries the previous provider's key, base
+    URL or model across: a missing key/base/model becomes empty (or the
+    local placeholder), not whatever was there before.
+    """
+    profile = get_profile(name)
+    key = str(api_key or "").strip()
+    if not key and not profile.is_local:
+        key = profile.env_key(environ)
+    if profile.is_local and (not key or is_placeholder_key(key)):
+        key = profile.name  # placeholder local servers ignore
+    elif is_placeholder_key(key):
+        key = ""
     config.provider = profile.name
-    lines = [f"Provider: {profile.label} ({profile.name})", f"Auth: {profile.auth_type}",
-             f"Base URL: {config.base_url}", f"Model: {config.model}"]
-    if profile.auth_url:
-        lines.append(f"Connect / get a key: {profile.auth_url}")
-    if profile.notes:
-        lines.append(profile.notes)
-    return "\n".join(lines)
+    try:
+        config.base_url = resolve_base_url(profile, base_url, environ)
+    except ValueError:
+        if base_url:
+            raise
+        config.base_url = ""  # caller must prompt; never keep the old one
+    config.api_key = key
+    config.model = str(model or "").strip() or profile.default_model
+    return "Connected %s (%s)" % (profile.label, profile.name)
 
 
-def describe_providers(config: Any, store: Optional[CredentialStore] = None) -> str:
-    store = store or CredentialStore()
-    lines = [f"Providers ({len(PROFILES)}):"]
-    for profile in PROFILES.values():
-        status = connected_status(profile.name, config, store)
-        lines.append(f"- {profile.name}: {profile.label} [{profile.auth_type}] {status}")
-    lines.append("Connect with /connect <provider>; switch models with /model.")
-    return "\n".join(lines)
+def profile_for_url(url: str) -> Optional[ProviderProfile]:
+    text = str(url or "").strip()
+    if not text:
+        return None
+    parsed = urlparse(text if "://" in text else "https://" + text)
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return None
+    port = parsed.port
+    best: Optional[ProviderProfile] = None
+    best_score = -1
+    for profile in _CATALOGUE:
+        if not profile.base_url:
+            continue
+        known = urlparse(profile.base_url)
+        if (known.hostname or "").lower() != host:
+            continue
+        score = 1
+        if port is not None and known.port == port:
+            score += 2
+        if parsed.path and known.path and parsed.path.startswith(known.path):
+            score += 1
+        # localhost:11434 is Ollama, localhost:1234 is LM Studio/local:
+        # the port must decide, not catalogue order.
+        if _is_private_host(host) and port is not None and known.port not in (None, port):
+            continue
+        if score > best_score:
+            best, best_score = profile, score
+    return best
 
 
-def models_url(base_url: str) -> str:
-    url = (base_url or "").rstrip("/")
-    if url.endswith("/chat/completions"):
-        url = url[: -len("/chat/completions")]
-    return url + "/models"
+def redact(value: Any) -> str:
+    text = str(value or "")
+    if not text:
+        return "(none)"
+    if is_placeholder_key(text):
+        return "(local placeholder)"
+    if len(text) <= 8:
+        return "********"
+    return "********" + text[-4:]
 
 
-def list_models(config: Any, opener: Optional[Callable[..., Any]] = None,
-                timeout: int = 20) -> List[str]:
-    request = urllib.request.Request(models_url(config.base_url), method="GET")
-    if getattr(config, "api_key", ""):
-        request.add_header("Authorization", f"Bearer {config.api_key}")
-    open_fn = opener or urllib.request.urlopen
-    with open_fn(request, timeout=timeout) as response:
-        payload = json.loads(response.read().decode("utf-8"))
-    items = payload.get("data") or payload.get("models") or []
+def _models_url(base_url: str) -> str:
+    base = validate_base_url(base_url)
+    if base.endswith("/models"):
+        return base
+    return base + "/models"
+
+
+def _auth_headers(profile: Optional[ProviderProfile], api_key: str) -> Dict[str, str]:
+    headers = {"Accept": "application/json", "User-Agent": "B3"}
+    key = str(api_key or "").strip()
+    if not key or is_placeholder_key(key):
+        return headers
+    if profile is not None and profile.name == "anthropic":
+        headers["x-api-key"] = key
+        headers["anthropic-version"] = "2023-06-01"
+    elif profile is not None and profile.name == "azure-foundry":
+        headers["api-key"] = key
+        headers["Authorization"] = "Bearer " + key
+    else:
+        headers["Authorization"] = "Bearer " + key
+    return headers
+
+
+def _parse_models(payload: Any) -> List[str]:
+    items: Any = []
+    if isinstance(payload, dict):
+        for field in ("data", "models", "items"):
+            if isinstance(payload.get(field), list):
+                items = payload[field]
+                break
+    elif isinstance(payload, list):
+        items = payload
     names: List[str] = []
-    for item in items:
-        name = (item.get("id") or item.get("name")) if isinstance(item, dict) else str(item)
-        if name:
-            names.append(str(name))
-    return sorted(names)
+    for item in items if isinstance(items, list) else []:
+        if isinstance(item, str):
+            name = item
+        elif isinstance(item, dict):
+            name = str(item.get("id") or item.get("name") or item.get("model") or "")
+            # Gemini-style ids arrive as models/<id>.
+            if name.startswith("models/"):
+                name = name[len("models/"):]
+        else:
+            continue
+        name = name.strip()
+        if name and name not in names:
+            names.append(name)
+    return sorted(names, key=str.lower)
 
 
-def redact(value: str) -> str:
-    value = value or ""
-    if not value:
-        return "(not set)"
-    if len(value) <= 6:
-        return "***"
-    return value[:3] + "..." + value[-2:] + f" ({len(value)} chars)"
+def list_models(base_url: str, api_key: str = "", timeout: float = 15,
+                opener: Optional[Callable[..., Any]] = None,
+                provider: str = "") -> List[str]:
+    """List model ids from an OpenAI-compatible /models endpoint.
+
+    Raises ValueError for a bad/empty base URL and RuntimeError (with the
+    HTTP status, never the key) when the provider refuses.
+    """
+    profile = find_profile(provider) if provider else profile_for_url(base_url)
+    if profile is not None and not profile.supports_model_listing:
+        raise RuntimeError("%s does not offer model listing; type a model name" % profile.label)
+    url = _models_url(base_url)
+    request = urllib.request.Request(url, headers=_auth_headers(profile, api_key))
+    open_fn = opener or urllib.request.urlopen
+    try:
+        with open_fn(request, timeout=timeout) as response:
+            raw = response.read()
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError("model listing failed: HTTP %s from %s" % (exc.code, url)) from None
+    except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        raise RuntimeError("model listing failed: %s" % type(exc).__name__) from None
+    try:
+        payload = json.loads(raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw)
+    except (ValueError, TypeError):
+        raise RuntimeError("model listing failed: provider did not return JSON") from None
+    return _parse_models(payload)
 
 
-def doctor_report(config: Any, ping: Optional[Callable[[], str]] = None,
-                  root: Optional[Path] = None) -> str:
-    root = Path(root) if root else data_dir()
-    info = detect()
-    profile = get_profile(getattr(config, "provider", "")) or profile_for_url(getattr(config, "base_url", ""))
-    lines = ["B3 doctor", "---------",
-             f"Python: {sys.version.split()[0]} ({sys.executable})",
-             f"Platform: {info.summary() if callable(getattr(info, 'summary', None)) else info}",
-             f"Provider: {profile.label} ({profile.name}, auth {profile.auth_type})",
-             f"Connected: {connected_status(profile.name, config)}",
-             f"Base URL: {getattr(config, 'base_url', '')}",
-             f"Model: {getattr(config, 'model', '')}",
-             f"Fallback model: {getattr(config, 'fallback_model', '') or '(none)'}",
-             f"API key: {redact(getattr(config, 'api_key', ''))}",
-             f"Approval policy: {getattr(config, 'approval_policy', 'ask-write-run')}",
-             f"Data directory: {root} (exists: {root.exists()})"]
-    for name in ("memory.json", "session.json", "skills", "checkpoints", "schedules.json",
-                 "profiles.json", "plugins", "mcp.json", "credentials.json"):
-        path = root / name
-        detail = ""
-        if path.is_dir():
+def ping_provider(base_url: str, api_key: str = "", timeout: float = 15,
+                  opener: Optional[Callable[..., Any]] = None,
+                  provider: str = "") -> Tuple[bool, str]:
+    """Verify a credential/endpoint by listing models; never leaks the key."""
+    try:
+        models = list_models(base_url, api_key, timeout=timeout, opener=opener,
+                             provider=provider)
+    except (ValueError, RuntimeError) as exc:
+        return False, str(exc)
+    if models:
+        return True, "ok (%d models)" % len(models)
+    return True, "ok (endpoint answered; no models listed)"
+
+
+def _is_retryable(exc: BaseException) -> bool:
+    text = "%s %s" % (type(exc).__name__, exc)
+    if re.search(r"\b(400|401|403|404|422)\b", text):
+        return False
+    return bool(re.search(r"\b(408|409|425|429|5\d\d)\b|timeout|timed out|temporar|rate.?limit|overloaded|connection", text, re.I))
+
+
+def chat_with_fallback(config: Any, messages: Any,
+                       chat_fn: Callable[[Any, Any], Any],
+                       fallback_models: Iterable[str] = ()) -> Any:
+    """Try the configured model, then fallbacks on transient errors only.
+
+    Auth/validation errors are raised at once (a different model will not
+    fix a bad key). The original model is always restored.
+    """
+    original = getattr(config, "model", "")
+    candidates = [original] + [m for m in fallback_models if m and m != original]
+    last: Optional[BaseException] = None
+    try:
+        for index, model in enumerate(candidates):
+            config.model = model
             try:
-                detail = f" ({len(list(path.iterdir()))} entries)"
-            except OSError:
-                detail = ""
-        lines.append(f"- {name}: {'present' if path.exists() else 'not created yet'}{detail}")
-    lines.append(f"Gateway token env: {'set' if os.environ.get('B3_TELEGRAM_TOKEN') else 'not set'} (value hidden)")
+                return chat_fn(config, messages)
+            except Exception as exc:  # provider boundary
+                last = exc
+                if index == len(candidates) - 1 or not _is_retryable(exc):
+                    raise
+    finally:
+        config.model = original
+    raise last  # pragma: no cover - loop always returns or raises
+
+
+def doctor_report(config: Any, ping: Optional[Callable[[Any], Any]] = None,
+                  gateway_token: str = "") -> str:
+    lines = ["B3 doctor", "platform: %s" % detect()]
+    try:
+        lines.append("data dir: %s" % data_dir())
+    except Exception:
+        lines.append("data dir: (unknown)")
+    provider = str(getattr(config, "provider", "") or "")
+    profile = find_profile(provider)
+    lines.append("provider: %s" % (provider or "(unset)"))
+    if profile is not None:
+        lines.append("auth: %s%s" % (profile.auth_type,
+                                     " (no key needed)" if profile.is_local else ""))
+        if profile.notes:
+            lines.append("note: %s" % profile.notes)
+    lines.append("base_url: %s" % (getattr(config, "base_url", "") or "(unset)"))
+    lines.append("model: %s" % (getattr(config, "model", "") or "(unset)"))
+    lines.append("api_key: %s" % redact(getattr(config, "api_key", "")))
+    if gateway_token:
+        lines.append("gateway token: %s" % redact(gateway_token))
+    try:
+        lines.append(connected_status(config, store=CredentialStore()))
+    except Exception:
+        lines.append("credentials: (unreadable)")
     if ping is not None:
         try:
-            lines.append(f"API ping: {ping()}")
+            result = ping(config)
+            ok, detail = result if isinstance(result, tuple) else (bool(result), "")
+            lines.append("ping: %s%s" % ("ok" if ok else "failed",
+                                         (" - " + str(detail)) if detail else ""))
         except Exception as exc:
-            lines.append(f"API ping: FAILED ({type(exc).__name__}: {exc})")
-    else:
-        lines.append("API ping: skipped (use /doctor ping or /ping for a live test)")
+            lines.append("ping: failed - %s" % type(exc).__name__)
     return "\n".join(lines)
 
 
-def chat_with_fallback(client: Any, config: Any, messages: List[Dict[str, Any]],
-                       tools: Any = None) -> Any:
-    if hasattr(client, "model") and callable(config):
-        client, config = config, client
-    _call = client.chat if hasattr(client, "chat") else client
-    try:
-        return _call(messages, tools=tools)
-    except Exception:
-        fallback = (getattr(config, "fallback_model", "") or "").strip()
-        if not fallback or fallback == getattr(config, "model", ""):
-            raise
-        original = config.model
-        try:
-            config.model = fallback
-            return _call(messages, tools=tools)
-        finally:
-            config.model = original
+__all__ = [
+    "AUTH_TYPES", "LOCAL_PLACEHOLDERS", "PROFILES", "ProviderProfile",
+    "apply_profile", "chat_with_fallback", "doctor_report", "find_profile",
+    "get_profile", "is_placeholder_key", "list_models",
+    "normalize_provider_name", "ping_provider", "profile_for_url",
+    "provider_names", "redact", "resolve_base_url", "search_profiles",
+    "setup_profiles", "validate_base_url",
+]
