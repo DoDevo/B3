@@ -9,7 +9,6 @@ import urllib.error
 from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
@@ -63,6 +62,65 @@ def opener_for(payloads, seen=None):
 
     return opener
 
+
+
+# --- Stdlib-only runner (B3 CI has no pytest; Test #433 import failure) ---
+import inspect as _inspect  # noqa: E402
+import re as _re  # noqa: E402
+import tempfile as _tempfile  # noqa: E402
+import unittest as _unittest  # noqa: E402
+
+
+class _Raises:
+    """Stand-in for pytest.raises with match= and .value."""
+
+    def __init__(self, exc, match=None):
+        self.exc = exc
+        self.match = match
+        self.value = None
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc, tb):
+        if exc_type is None:
+            raise AssertionError(f"did not raise {self.exc}")
+        if not issubclass(exc_type, self.exc):
+            return False
+        self.value = exc
+        if self.match and not _re.search(self.match, str(exc)):
+            raise AssertionError(f"{exc!r} does not match {self.match!r}")
+        return True
+
+
+class _PytestShim:
+    raises = staticmethod(lambda exc, match=None: _Raises(exc, match))
+
+
+pytest = _PytestShim()
+
+
+def _run(fn):
+    params = _inspect.signature(fn).parameters
+    kwargs = {}
+    if "tmp_path" in params:
+        kwargs["tmp_path"] = Path(_tempfile.mkdtemp(prefix="b3-test-"))
+    if "monkeypatch" in params:
+        raise AssertionError("monkeypatch fixture not supported by stdlib runner")
+    fn(**kwargs)
+
+
+class ProvidersAuthTests(_unittest.TestCase):
+    """Expose the plain test_* functions above to unittest discovery."""
+
+
+for _name, _fn in list(globals().items()):
+    if _name.startswith("test_") and callable(_fn):
+        setattr(ProvidersAuthTests, _name, lambda self, fn=_fn: _run(fn))
+
+
+if __name__ == "__main__":
+    _unittest.main()
 
 # ---------------------------------------------------------------- catalogue
 def test_catalogue_covers_every_provider_exactly_once():
@@ -391,3 +449,13 @@ def test_auth_status_all_covers_catalogue_masked(tmp_path):
     lines = report.splitlines()
     assert len(lines) == len(PROFILES)
     assert "sk-all-secret" not in report and "********7777" in report
+
+
+
+for _name, _fn in list(globals().items()):
+    if _name.startswith("test_") and callable(_fn):
+        setattr(ProvidersAuthTests, _name, lambda self, fn=_fn: _run(fn))
+
+
+if __name__ == "__main__":
+    _unittest.main()
