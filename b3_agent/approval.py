@@ -495,7 +495,7 @@ def sanitize_tool_schema(schema: Mapping[str, Any]) -> dict[str, Any]:
 
 
 # --- Lane 8 parity hardening (original code) ---
-_FLOOR_RULES.extend([
+_FLOOR_RULES.extend(("lane8-hardline", _pat, _reason) for _pat, _reason in [
     (re.compile(r"\brm\s+(?:-[a-z]+\s+)+--no-preserve-root\s+(?:/|~|\$home)/?\*?(?:\s|$|;|&|\|)", re.I), "refusing to delete the filesystem root or home directory"),
     (re.compile(r"\brm\s+(?:-[a-z]+\s+)+(?:/|~|\$home)/?\s+--no-preserve-root\b", re.I), "refusing to delete the filesystem root or home directory"),
     (re.compile(r"\brm\s+-[a-z]*r[a-z]*\s+-[a-z]*f[a-z]*\s+(?:/|~|\$home)/?\*?(?:\s|$|;|&|\|)", re.I), "refusing to delete the filesystem root or home directory"),
@@ -504,7 +504,7 @@ _FLOOR_RULES.extend([
     (re.compile(r"\bdd\b[^\n]*\bof=/dev/(?:vd|mmcblk|nvme|loop|mapper/)"), "refusing to overwrite a block device"),
     (re.compile(r"\b(?:wipefs|blkdiscard)\b[^\n]*/dev/", re.I), "refusing to wipe a block device"),
     (re.compile(r"\b(?:chmod|chown)\b\s+(?:-[a-z]*r[a-z]*|--recursive)\b[^\n]*\s/(?:etc|usr|bin|sbin|boot|sys|proc)?/?\s*(?:$|;|&|\|)", re.I), "refusing recursive permission change on a system tree"),
-    (re.compile(r"(?:cat|base64|xxd|openssl)\b[^\n|]*" + _CREDENTIAL_PATH + r"[^\n]*\|\s*(?:curl|wget|nc|ncat|socat)\b", re.I), "refusing to send credential files over the network"),
+    (re.compile(r"(?:cat|base64|xxd|openssl)\b[^\n|]*" + r"(?:\.env|id_rsa|id_ed25519|\.aws/credentials|\.ssh/)" + r"[^\n]*\|\s*(?:curl|wget|nc|ncat|socat)\b", re.I), "refusing to send credential files over the network"),
     (re.compile(r"\b(?:curl|wget)\b[^\n]*(?:-d|--data(?:-binary|-raw)?)\s*@[^\s]*(?:\.env|id_rsa|id_ed25519|credentials)", re.I), "refusing to upload a credential file"),
     (re.compile(r">\s*/dev/(?:vd|mmcblk|nvme)[a-z0-9]*\b"), "refusing to overwrite a block device"),
 ])
@@ -596,3 +596,55 @@ def sanitize_tool_schema(schema):
             return out
         return node
     return scrub_lists(cleaned)
+
+
+# Correct wrappers for the real signatures above.
+def _session_add(self, pattern, action=Decision.ALLOW, *, ttl_seconds=None, max_uses=None, note=""):
+    if not str(pattern).strip():
+        raise ValueError("session rule pattern must not be empty")
+    if action is Decision.ALLOW and str(pattern).strip() == "*":
+        raise ValueError("a bare '*' session allow rule would approve everything")
+    if ttl_seconds is not None and ttl_seconds <= 0:
+        raise ValueError("ttl_seconds must be positive")
+    if max_uses is not None and max_uses <= 0:
+        raise ValueError("max_uses must be positive")
+    return _orig_session_add(self, pattern, action, ttl_seconds=ttl_seconds, max_uses=max_uses, note=note)
+
+
+def _session_check(self, command, now=None):
+    outcome = _orig_session_check(self, command, now)
+    if outcome is not None and outcome.decision is Decision.ALLOW and _CHAINED.search(str(command)):
+        return None
+    return outcome
+
+
+SessionRules.add = _session_add
+SessionRules.check = _session_check
+
+
+def classify_path(path):
+    raw = str(path)
+    try:
+        resolved = str(Path(raw).expanduser().resolve())
+    except (OSError, RuntimeError):
+        resolved = raw
+    verdict = _orig_classify_path(resolved)
+    if verdict.decision is Decision.DENY:
+        return PathVerdict(Decision.DENY, verdict.reason, raw)
+    lowered = resolved.replace("\\", "/").lower()
+    name = lowered.rsplit("/", 1)[-1]
+    if (name.startswith("service-account") and name.endswith(".json")) or name.endswith((".keystore", ".jks", ".kdbx")):
+        return PathVerdict(Decision.DENY, "credential or key material", raw)
+    if "/.docker/config.json" in lowered or "/gh/hosts." in lowered:
+        return PathVerdict(Decision.DENY, "credential store file", raw)
+    raw_verdict = _orig_classify_path(raw)
+    if raw_verdict.decision is Decision.DENY:
+        return raw_verdict
+    return PathVerdict(verdict.decision, verdict.reason, raw)
+
+
+def propose_write(path, new_content, *, old_content=None, max_diff_lines=200):
+    proposal = _orig_propose_write(path, new_content, old_content=old_content, max_diff_lines=max_diff_lines)
+    if proposal.blocked:
+        return WriteProposal(proposal.path, proposal.verdict, "(diff withheld for a denied path)", proposal.secret_findings, proposal.is_new_file)
+    return proposal
