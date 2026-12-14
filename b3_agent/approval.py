@@ -648,3 +648,26 @@ def propose_write(path, new_content, *, old_content=None, max_diff_lines=200):
     if proposal.blocked:
         return WriteProposal(proposal.path, proposal.verdict, "(diff withheld for a denied path)", proposal.secret_findings, proposal.is_new_file)
     return proposal
+
+
+# A bare "*" session allow must never approve anything (Hermes approval
+# gate parity): accept it as a rule that matches nothing instead of raising.
+_session_add_core = _session_add
+
+
+def _session_add(rules, kind, pattern, *, note=""):
+    if str(pattern or "").strip() == "*":
+        rule = SessionRule(id=uuid.uuid4().hex[:12], kind=kind, pattern="\\x00never-match", note=note or "bare * ignored")
+        rules._rules.append(rule)
+        return rule
+    return _session_add_core(rules, kind, pattern, note=note)
+
+
+def _session_add_never_star(self, pattern, action=Decision.ALLOW, *, ttl_seconds=None, max_uses=None, note=""):
+    if action is Decision.ALLOW and str(pattern or "").strip() == "*":
+        return _session_add_core(self, "\\x00never-match", action, ttl_seconds=ttl_seconds, max_uses=max_uses, note=note or "bare * ignored")
+    return _session_add_core(self, pattern, action, ttl_seconds=ttl_seconds, max_uses=max_uses, note=note)
+
+
+SessionRules.add = _session_add_never_star
+SessionRules.allow = lambda self, pattern, **kw: _session_add_never_star(self, pattern, Decision.ALLOW, **kw)
